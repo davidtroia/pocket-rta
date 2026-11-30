@@ -1,0 +1,20 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+@font-face{font-family:Geist;font-weight:400;src:url(../../fonts/geist-sans-latin-400-normal.woff2)}
+@font-face{font-family:Geist;font-weight:600;src:url(../../fonts/geist-sans-latin-600-normal.woff2)}
+@font-face{font-family:"Geist Mono";font-weight:500;src:url(../../fonts/geist-mono-latin-500-normal.woff2)}
+*{box-sizing:border-box;margin:0}
+html,body{width:1290px;height:2796px;overflow:hidden;background:#05070A;color:#E8EEF6;font-family:Geist,sans-serif;-webkit-font-smoothing:antialiased}
+body{position:relative;background:linear-gradient(180deg,#090D13 0%,#05070A 46%)}
+.rule{position:absolute;left:100px;right:100px;top:150px;height:2px;background:#1B2532}
+.rule::before{content:"";position:absolute;left:0;top:0;width:150px;height:2px;background:#2BB3E8}
+.kick{position:absolute;left:100px;top:196px;font:500 34px/1 "Geist Mono";letter-spacing:.2em;text-transform:uppercase;color:#2BB3E8}
+h1{position:absolute;left:100px;right:100px;top:290px;font:600 124px/1.02 Geist;letter-spacing:-.035em}
+h1 em{font-style:normal;color:#2BB3E8}
+p{position:absolute;left:100px;width:980px;top:620px;font:400 46px/1.36 Geist;color:#97A4B6}
+.phone{position:absolute;left:115px;top:880px;width:1060px;border:2px solid #263243;border-bottom:0;border-radius:96px 96px 0 0;overflow:hidden;background:#05070A}
+.phone img{display:block;width:1056px}
+</style></head><body>
+<div class="rule"></div><div class="kick" id="k"></div><h1 id="h"></h1><p id="s"></p>
+<div class="phone"><img id="img"></div>
+<script>const q=new URLSearchParams(location.search);k.textContent=q.get('k');h.innerHTML=q.get('h');s.textContent=q.get('s');img.src=q.get('img');</script>
+</body></html>

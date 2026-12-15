@@ -14,6 +14,8 @@ const server = http.createServer((q, r) => {
 });
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'prta-'));
 let pass = 0, fail = 0;
+// At most `max`: for "at least N dB down" checks, where a quieter reading is better.
+const chkMax = (name, got, max) => { const ok = Number.isFinite(got) && got <= max; ok ? pass++ : fail++; console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}: ${Number(got).toFixed(2)} (expected <= ${max.toFixed(2)})`); };
 const chk = (name, got, want, tol) => { const ok = Number.isFinite(got) && Math.abs(got - want) <= tol; ok ? pass++ : fail++; console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}: ${Number(got).toFixed(2)} (expected ${want.toFixed(2)} ±${tol})`); };
 
 // Play `samples` as the microphone. loop=false plays once then silence.
@@ -41,11 +43,12 @@ const reset = p => p.evaluate(() => PocketRTA.resetAll());
   await new Promise(r => server.listen(0, '127.0.0.1', r));
 
   console.log('== absolute level and weighting on the SPL path (tone at -26 dBFS RMS = 94 dB SPL) ==');
+  // Steady tones are 12 s long so the fake mic's loop seam (a brief level dip) never falls inside a reading.
   // Known limitation: the SPL path weights each bin of a 2048-point FFT (23 Hz wide). For a pure tone near 63 Hz the
   // steep A curve is sampled at bin centres, which reads about +0.9 dB high (IEC 61672 Class 2 allows +/-1.5 dB there).
   // The wider tolerance on that one case documents the limit; time-domain weighting filters would remove it.
   for (const [f, a, c, aTol] of [[1000, 0, 0, 0.6], [63, -26.2, -0.8, 1.2], [4000, 1.0, -0.8, 0.6], [125, -16.1, -0.2, 0.6]]) {
-    await withMic(sine(f, -26, 4), true, async p => {
+    await withMic(sine(f, -26, 12), true, async p => {
       await sleep(p, 1500); await reset(p); await sleep(p, 2500);
       chk(`${f} Hz: LZ`, await spl(p, 'Z', 'fast'), 94, 0.5);
       chk(`${f} Hz: LA`, await spl(p, 'A', 'fast'), 94 + a, aTol);
@@ -54,7 +57,7 @@ const reset = p => p.evaluate(() => PocketRTA.resetAll());
   }
 
   console.log('\n== Leq: steady tone, and energy (not dB) averaging of two levels ==');
-  await withMic(sine(1000, -26, 4), true, async p => { await sleep(p, 1500); await reset(p); await sleep(p, 3000); chk('LAeq of steady 94 dB tone', await leq(p, 'A'), 94, 0.4); });
+  await withMic(sine(1000, -26, 12), true, async p => { await sleep(p, 1500); await reset(p); await sleep(p, 3000); chk('LAeq of steady 94 dB tone', await leq(p, 'A'), 94, 0.4); });
   // 1 s at 94 dB then 1 s at 74 dB, looping. Energy mean = 10log10((10^9.4 + 10^7.4)/2) = 91.04; a dB average would give 84.
   await withMic(concat(sine(1000, -26, 1), sine(1000, -46, 1)), true, async p => {
     await sleep(p, 1500); await reset(p); await sleep(p, 8000);
@@ -69,11 +72,11 @@ const reset = p => p.evaluate(() => PocketRTA.resetAll());
   });
 
   console.log('\n== RTA: 1/3-octave band level of a tone, and of flat noise ==');
-  await withMic(sine(1000, -26, 4), true, async p => {
+  await withMic(sine(1000, -26, 12), true, async p => {
     await sleep(p, 1500); await p.evaluate(() => PocketRTA.resetAll()); await sleep(p, 3000);
     const r = await p.evaluate(() => { const bs = PocketRTA.BANDS[3], R = PocketRTA.R; const i = bs.findIndex(b => Math.abs(b.fc - 1000) < 1); return { at: R.disp[i], lo: R.disp[i - 3], hi: R.disp[i + 3] }; });
     chk('1 kHz band reads the tone level', r.at, 94, 0.5);
-    chk('band 3 steps below is >40 dB down', r.lo, 94 - 50, 12); chk('band 3 steps above is >40 dB down', r.hi, 94 - 50, 12);
+    chkMax('band 3 steps below is >40 dB down', r.lo, 94 - 40); chkMax('band 3 steps above is >40 dB down', r.hi, 94 - 40);
   });
   // White noise at -20 dBFS RMS: PSD flat, so band level = 100 + 10log10(bandwidth / (sr/2)).
   await withMic(whiteNoise(-20, 8), true, async p => {

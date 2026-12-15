@@ -35,6 +35,26 @@ jobs:
           missing=""
           for v in APPLE_TEAM_ID ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8; do [ -n "${!v}" ] || missing="$missing $v"; done
           if [ -n "$missing" ]; then echo "::error::Missing repository secrets:$missing"; exit 1; fi
+          # Check each secret's shape (never its value), so a swapped or mistyped secret is named here.
+          python3 <<'PY'
+          import os, re, sys
+          def shape(v):
+              v = v.strip()
+              if "BEGIN" in v or len(v) > 150: return "the .p8 key file text"
+              if re.fullmatch(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", v): return "an Issuer ID"
+              if re.fullmatch(r"[A-Z0-9]{10}", v): return "a 10-character ID (Key ID or Team ID)"
+              return f"{len(v)} characters, not a recognised format"
+          want = {"APPLE_TEAM_ID": ("a 10-character ID (Key ID or Team ID)", "your 10-character Team ID (developer.apple.com > Membership)"),
+                  "ASC_KEY_ID": ("a 10-character ID (Key ID or Team ID)", "the 10-character Key ID shown next to the key in App Store Connect"),
+                  "ASC_ISSUER_ID": ("an Issuer ID", "the Issuer ID shown above the keys table (8-4-4-4-12 characters with dashes)"),
+                  "ASC_KEY_P8": ("the .p8 key file text", "the whole text of the AuthKey_XXXXXXXXXX.p8 file")}
+          bad = 0
+          for name, (ok, hint) in want.items():
+              got = shape(os.environ[name])
+              if got == ok: print(f"{name}: looks right")
+              else: bad += 1; print(f"::error::{name} holds {got}. It should be {hint}.")
+          sys.exit(1 if bad else 0)
+          PY
 
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

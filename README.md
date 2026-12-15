@@ -27,12 +27,13 @@ python3 -m http.server 8765
 | **GEQ view** (RTA screen, Pro) | A 1/3-octave view limited to the bands of your console's graphic EQ (28-band 31.5 Hz–16 kHz or 31-band 20 Hz–20 kHz, set in Settings). The ring-out helper flags a narrow peak that stays well above its surroundings for a second and says which fader to pull down and roughly how far (2 to 6 dB, a starting point). It listens only: you move the faders. Use it with the mics open and no music playing. |
 | **Settings** | Input source, device picker, sample rate, analyzer details. Mic calibration (manual offset, or 3-second auto-calibration against a 94/104/114 dB reference). Display scale. About screen. |
 
-Settings are saved in `localStorage`. Live input uses `getUserMedia` with AGC, echo cancellation and noise suppression turned off, feeding an 8192-point AnalyserNode for the RTA/waterfall and a 2048-point AnalyserNode for SPL (IEC 61672 A/C curves, exponential time weighting).
+Settings are saved in `localStorage`. Live input uses `getUserMedia` with AGC, echo cancellation and noise suppression turned off, feeding an 8192-point AnalyserNode for the RTA/waterfall and an AudioWorklet for SPL (`js/spl-worklet.js`). The worklet meters every sample on the audio thread: IEC 61672 A and C weighting filters (biquads), Z unweighted, then Fast (125 ms) and Slow (1 s) exponential time weighting, Max/Min and Leq energy, reported to the page about every 20 ms. Readings therefore do not depend on the screen's frame rate. Where AudioWorklet is unavailable the app falls back to weighting a 2048-point AnalyserNode once per frame.
 
 ## Files
 
 ```
 index.html, css/app.css, js/app.js   the prototype (no dependencies, fonts bundled in fonts/)
+js/spl-worklet.js                    SPL meter on the audio thread (AudioWorklet; also loads in Node for tests)
 assets/icon/
   pocket-rta-icon.svg                vector master (full-bleed, for App Store / Play)
   pocket-rta-icon-rounded.svg        rounded-corner version for marketing and the web
@@ -77,8 +78,8 @@ node tools/verify.js             # headless test of every screen and control, wr
 
 - **Uncalibrated by default.** The default 120 dB offset assumes a typical phone MEMS mic (94 dB SPL ≈ −26 dBFS). Actual mics vary by several dB, so calibrate with an acoustic calibrator for absolute SPL. Phone and browser inputs are not Class 1 or Class 2 instruments.
 - Browsers and operating systems may still filter the input (for example a low-cut filter on some phones) even with processing turned off. Below ~40 Hz and above ~16 kHz, phone mics roll off.
-- The analyzer window is 171 ms at 48 kHz, so the lowest 1/12-octave bands are interpolated from FFT bins. SPL Fast/Slow are computed per animation frame from a 43 ms window. That is close to, but not the same as, a sample-accurate IEC meter.
-- The SPL meter weights each bin of a 2048-point FFT, which reads about +0.9 dB high for a pure tone near 63 Hz (IEC 61672 Class 2 allows ±1.5 dB there). Time-domain weighting filters would remove this.
+- The analyzer window is 171 ms at 48 kHz, so the lowest 1/12-octave bands are interpolated from FFT bins.
+- The SPL weighting filters follow IEC 61672-1 within 0.03 dB from 10 Hz to 12.5 kHz at 44.1 and 48 kHz; at 16 kHz they read 0.2 to 0.3 dB high, and at 20 kHz 0.8 to 1.3 dB high, well inside Class 1 tolerances. The low-frequency poles use the bilinear transform; the 12.2 kHz pole pair uses a magnitude-matched biquad, because the bilinear transform would pull 10 kHz down 1.2 dB and 16 kHz down 6 dB at 48 kHz. Z weighting has a 2 Hz DC blocker (−0.17 dB at 10 Hz). The meter's accuracy is limited by the phone's microphone, not by this processing.
 - GEQ Assist cannot separate 1/3-octave bands below about 40 Hz: at 25 Hz one band is roughly one FFT bin wide, so a ringing tone there may be placed on a neighbouring fader.
 - Generator noise levels are RMS and stop at −12 dBFS so 12 dB peaks never clip. Sine and sweep stop at −3 dBFS RMS (0 dBFS peak).
 - The simulated signal is labelled **SIM** everywhere it is in use and is never mixed with a live mic input.
@@ -110,7 +111,7 @@ npx playwright install chromium
 npm test
 ```
 
-`npm test` runs the real app in Chromium and plays generated WAV files through Chromium's fake microphone, then checks the meter state: absolute level and A/C/Z weighting (a −26 dBFS 1 kHz tone must read 94 dB), Leq as an energy average, Fast time weighting on a 100 ms burst, and 1/3-octave band levels for a tone and for flat noise (including the lowest bands). Fixtures are generated at test time.
+`npm test` first checks the SPL meter's DSP in Node (`test/spl.test.js`: weighting filter response against IEC 61672-1 at 44.1 and 48 kHz, time weighting, Max and Leq on synthetic signals). It then runs the real app in Chromium, plays generated WAV files through Chromium's fake microphone and checks the meter state: absolute level and A/C/Z weighting (a −26 dBFS 1 kHz tone must read 94 dB), Leq as an energy average, Fast time weighting on a 100 ms burst (also with the page's CPU throttled 24x, to show the reading does not depend on the frame rate), and 1/3-octave band levels for a tone and for flat noise (including the lowest bands). Fixtures are generated at test time.
 
 CI runs the tests on every pull request and on `main`. There is no web deployment: the app ships as the iOS app.
 

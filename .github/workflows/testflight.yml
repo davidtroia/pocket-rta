@@ -41,6 +41,7 @@ jobs:
         with:
           node-version: 22
       - run: npm ci
+      - run: npx playwright install chromium   # the tests drive a headless browser
       - run: npm test
       - run: npm run build:web
       - run: npx cap sync ios

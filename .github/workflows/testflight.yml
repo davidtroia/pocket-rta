@@ -49,7 +49,31 @@ jobs:
       - name: Install the App Store Connect API key
         run: |
           mkdir -p "$RUNNER_TEMP/keys"
-          printf '%s\n' "$ASC_KEY_P8" > "$RUNNER_TEMP/keys/AuthKey_${ASC_KEY_ID}.p8"
+          # Rebuild a clean PEM whatever way the secret was pasted: with or without the
+          # BEGIN/END lines, with line breaks lost (phone paste), with CRs, or base64 of the file.
+          python3 - "$RUNNER_TEMP/keys/AuthKey_${ASC_KEY_ID}.p8" <<'PY'
+          import base64, os, re, sys, textwrap
+          raw = os.environ["ASC_KEY_P8"].strip().strip('"').replace("\\n", "\n")
+          if "BEGIN" not in raw:
+              try:
+                  dec = base64.b64decode(re.sub(r"\s", "", raw), validate=True).decode()
+                  if "BEGIN" in dec:
+                      raw = dec
+              except Exception:
+                  pass
+          body = re.sub(r"-----(BEGIN|END)[A-Z ]*-----", "", raw)
+          body = re.sub(r"[^A-Za-z0-9+/=]", "", body)
+          if not body:
+              sys.exit("::error::ASC_KEY_P8 is empty after cleanup")
+          pem = "-----BEGIN PRIVATE KEY-----\n" + "\n".join(textwrap.wrap(body, 64)) + "\n-----END PRIVATE KEY-----\n"
+          open(sys.argv[1], "w").write(pem)
+          print(f"Key body: {len(body)} base64 chars (an Apple .p8 is about 200)")
+          PY
+          if ! openssl pkey -in "$RUNNER_TEMP/keys/AuthKey_${ASC_KEY_ID}.p8" -noout 2>/dev/null; then
+            echo "::error::ASC_KEY_P8 is not a valid private key. Paste the whole contents of the AuthKey_${ASC_KEY_ID}.p8 file you downloaded from App Store Connect."
+            exit 1
+          fi
+          echo "API key is valid."
           echo "KEY_PATH=$RUNNER_TEMP/keys/AuthKey_${ASC_KEY_ID}.p8" >> "$GITHUB_ENV"
 
       - name: Archive

@@ -265,3 +265,166 @@ input[type=range]::-moz-range-thumb{width:14px;height:22px;border-radius:2px;bac
 .geq-body p{margin:0;font-size:12.5px;line-height:1.45;color:var(--dim)}
 .geq-row{display:flex;align-items:baseline;gap:10px;padding:2px 0;font-size:13px;color:var(--dim)}
 .geq-row b{min-width:66px;font:500 15px/1.2 var(--ui);font-variant-numeric:tabular-nums;color:var(--red)}
+
+/* =====================================================================
+   "Signal" theme — pro-instrument look.
+   True black, neutral graphite surfaces, one accent (the Balance Digital logo blue) kept for
+   measurements and the active state, big light numerals without boxes, iOS-native
+   controls and a floating glass tab bar. Loads last, so it overrides the rules above.
+   ===================================================================== */
+:root{
+  --bg0:#000; --bg1:#000; --panel:#0F0F11; --panel2:#1A1A1D; --s3:#26262A; --line:rgba(255,255,255,.07); --line2:rgba(255,255,255,.12);
+  --text:#F5F5F7; --dim:#A1A1A6; --mute:#6E6E73;
+  --sig:#2AA9E0; --sig-hi:#8FDCF8; --sig-ink:#00121C; --sig-soft:rgba(42,169,224,.15);
+  --teal:var(--sig); --teal-hi:var(--sig); --steel:#8E8E93; --lav:var(--sig); --lav-hi:var(--sig-hi);
+  --green:#30D158; --amber:#FFD60A; --red:#FF453A;
+  --r:16px;
+}
+body{letter-spacing:-.01em;font-feature-settings:"tnum" 1}
+body.framed .stage{background:radial-gradient(900px 600px at 50% 30%,#06182A 0%,#050505 60%,#000 100%)}
+body.framed .device{background:linear-gradient(145deg,#3A3A3E,#141416 40%,#26262A);box-shadow:0 0 0 1px #48484C,0 40px 90px rgba(0,0,0,.7)}
+.app{background:#000}
+
+/* top bar: wordmark with a live signal dot, no rule underneath */
+.topbar{height:52px;padding:0 18px;border-bottom:0}
+.brand{gap:8px}
+.brand-mark{display:none}
+.brand::before{content:'';width:9px;height:9px;border-radius:50%;background:var(--sig);box-shadow:0 0 0 4px rgba(42,169,224,.18)}
+.brand-name{font-family:var(--ui);font-weight:600;font-size:19px;letter-spacing:-.025em}
+.brand-name b{background:none;-webkit-background-clip:initial;background-clip:initial;color:var(--dim);font-weight:500}
+.inmeter-k{font:500 10px/1 var(--ui);letter-spacing:.02em;color:var(--mute)}
+.inmeter{height:4px;width:44px;border-radius:2px;border:0;background:var(--s3)}
+.inmeter-fill{background:linear-gradient(90deg,var(--green) 0,var(--green) 70%,var(--amber) 85%,var(--red) 100%);background-size:44px 100%;border-radius:2px}
+.src-chip{height:26px;padding:0 10px;border:0;border-radius:13px;background:var(--panel2);font:600 11px/1 var(--ui);letter-spacing:.04em;color:var(--dim)}
+.src-dot{width:6px;height:6px;border-radius:50%;background:var(--sig);box-shadow:none}
+.src-chip.mic .src-dot{background:var(--green)}
+
+/* screens */
+.screen{gap:14px;padding:6px 16px 12px}
+.plot{border:0;border-radius:0;background:transparent}
+.small-plot{min-height:120px}
+
+/* readouts: numbers, not boxes */
+.readouts{gap:0;grid-template-columns:1fr 1fr 1fr}
+.ro{background:none;border:0;border-radius:0;padding:2px 0 2px 14px;gap:4px;border-left:1px solid var(--line)}
+.ro:first-child{padding-left:0;border-left:0}
+.ro-k,.ctl-k,.stat-k,.geq-h span{font:500 12px/1.2 var(--ui);letter-spacing:0;text-transform:none;color:var(--mute)}
+.ro-v b{font:300 27px/1.05 var(--ui);letter-spacing:-.035em;color:var(--text)}
+.ro-v i{font:500 11.5px/1 var(--ui);color:var(--dim);letter-spacing:0}
+.ctl-k em{color:var(--sig)}
+
+/* iOS-style segmented controls */
+.controls{gap:12px}
+.ctl-row{gap:10px}
+.ctl{gap:7px}
+.seg{background:var(--panel2);border:0;border-radius:11px;padding:2px;gap:0}
+.seg button{height:32px;border-radius:9px;font:500 13.5px/1 var(--ui);letter-spacing:-.01em;color:var(--dim)}
+.seg button.on{background:#3A3A3E;color:#fff;box-shadow:0 1px 4px rgba(0,0,0,.45),inset 0 .5px 0 rgba(255,255,255,.12)}
+.seg.compact button{height:28px}
+.seg button.pro-lock{color:var(--mute)}
+.seg button.pro-lock::after{background:var(--sig);width:4px;height:4px}
+
+/* buttons */
+.btn{height:44px;border:0;border-radius:13px;background:var(--panel2);font:500 14px/1 var(--ui);color:var(--text)}
+.btn svg{stroke-width:1.6;opacity:.9}
+.btn.small{height:32px;border-radius:10px;padding:0 13px}
+.btn.toggle.on,.btn[aria-pressed="true"],.btn#freezeBtn.on{background:var(--sig-soft);color:var(--sig);border:0}
+.btn.accent{background:var(--sig);color:var(--sig-ink);border:0;font-weight:600}
+.btn:active,.seg button:active,.chip:active{transform:scale(.98)}
+.card{background:var(--panel);border:0;border-radius:var(--r)}
+
+/* SPL: one big number */
+.spl-main{background:none;padding:4px 2px 2px}
+.tag{background:var(--sig);color:var(--sig-ink);border-radius:6px;font:700 12px/1 var(--ui);letter-spacing:.02em;padding:5px 8px}
+.spl-cal{font-size:12px;color:var(--mute)}
+.spl-read{margin:8px 0 14px;gap:8px}
+.spl-read b{font:200 112px/.9 var(--ui);letter-spacing:-.055em;color:var(--text)}
+.spl-read span{font:500 13px/1 var(--ui);letter-spacing:.02em;text-transform:none;color:var(--dim)}
+.meterbar-track{height:6px;border:0;border-radius:3px;background:var(--panel2)}
+.meterbar-fill{border-radius:3px;background:linear-gradient(90deg,var(--green) 0%,var(--green) 50%,var(--amber) 66.6%,var(--red) 83%);background-size:var(--mw,330px) 100%}
+.meterbar-peak{width:2px;border-radius:1px}
+.meterbar-scale{font:500 10.5px/1 var(--ui);color:var(--mute);margin-top:7px}
+.stats{gap:0}
+.stat{background:none;border:0;border-radius:0;padding:2px 0 2px 14px;gap:6px;border-left:1px solid var(--line)}
+.stat:first-child{padding-left:0;border-left:0}
+.stat b{font:300 30px/1 var(--ui);letter-spacing:-.04em}
+.spl-dur{font-size:13px;color:var(--mute)}
+.spl-dur b{font:500 13px/1 var(--ui);font-variant-numeric:tabular-nums;color:var(--text)}
+
+/* generator */
+.seg-tiles{gap:10px}
+.seg-tiles button{height:76px;border:0;border-radius:var(--r);background:var(--panel);font:500 13px/1 var(--ui);color:var(--dim)}
+.seg-tiles button.on{background:var(--sig-soft);color:#fff;box-shadow:inset 0 0 0 1.5px var(--sig);border:0}
+.seg-tiles button.on svg{stroke:var(--sig)}
+.gen-info-h{font-weight:600;font-size:16px;letter-spacing:-.02em}
+.gen-big{font:300 30px/1 var(--ui);letter-spacing:-.04em}
+.chip{height:32px;border:0;border-radius:10px;background:var(--panel2);font:500 13px/1 var(--ui);color:var(--dim)}
+.chip.on{background:var(--sig-soft);color:var(--sig)}
+input[type=range]{height:32px}
+input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:linear-gradient(90deg,var(--sig) 0,var(--sig) var(--p,50%),var(--s3) var(--p,50%))}
+input[type=range]::-webkit-slider-thumb{width:26px;height:26px;margin-top:-11px;border-radius:50%;background:#fff;border:0;box-shadow:0 2px 8px rgba(0,0,0,.55),0 0 0 .5px rgba(0,0,0,.2)}
+input[type=range]::-moz-range-track{height:4px;border-radius:2px;background:var(--s3)}
+input[type=range]::-moz-range-progress{height:4px;border-radius:2px;background:var(--sig)}
+input[type=range]::-moz-range-thumb{width:26px;height:26px;border-radius:50%;background:#fff;border:0}
+.gen-scale{font:500 10.5px/1 var(--ui)}
+.sweep-track{height:4px;border-radius:2px;background:linear-gradient(90deg,#0A3A55,var(--sig) 60%,var(--sig-hi))}
+.sweep-pos{border-radius:2px;background:#fff;box-shadow:0 0 10px rgba(42,169,224,.8)}
+.outmeter{height:24px;border:0;border-radius:8px;background:var(--panel2)}
+.outmeter-fill{opacity:.9;background:linear-gradient(90deg,var(--green),var(--green) 70%,var(--amber) 88%,var(--red))}
+.outmeter span{font:500 12px/1 var(--ui);color:#000;mix-blend-mode:normal}
+.play{height:60px;border:0;border-radius:18px;background:var(--sig);color:var(--sig-ink);font:600 17px/1 var(--ui);letter-spacing:-.01em;box-shadow:0 10px 30px rgba(42,169,224,.25)}
+.play-ico{border-left-color:var(--sig-ink)}
+.play.on{background:var(--panel2);color:var(--text);box-shadow:inset 0 0 0 1.5px var(--red)}
+.play.on .play-ico{border-radius:3px;background:var(--red)}
+.warn{font-size:12px;color:var(--mute)}
+.gen-spec{padding:12px 14px 10px}
+.gen-spec .plot{border-radius:0}
+
+/* settings: iOS grouped lists */
+.set-scroll{padding:4px 16px 24px}
+.set-h{margin:20px 6px 8px;font:500 12px/1 var(--ui);letter-spacing:.04em;text-transform:uppercase;color:var(--mute)}
+.group{background:var(--panel);border:0;border-radius:var(--r)}
+.row{min-height:46px;padding:9px 16px;border-bottom:1px solid var(--line);font-size:15px}
+.row>span{color:var(--text)}
+.row>b{font:400 14px/1.2 var(--ui);color:var(--dim)}
+.row select{background:var(--panel2);border:0;border-radius:9px;padding:7px 10px;font-size:14px;color:var(--text)}
+.stepper button{height:30px;min-width:34px;border:0;border-radius:9px;background:var(--panel2);font:500 12px/1 var(--ui);color:var(--dim)}
+.stepper b{font:500 15px/1 var(--ui);font-variant-numeric:tabular-nums}
+.calprog{background:var(--panel2)}
+.calprog div{background:var(--sig)}
+.note{border-top:1px solid var(--line);color:var(--mute);font-size:12.5px}
+.about{background:var(--panel)}
+.about-icon{border-radius:17px;box-shadow:0 10px 30px rgba(0,0,0,.6)}
+.about-name{font-family:var(--ui);font-weight:600;letter-spacing:-.03em;font-size:22px}
+.about-ver{font:500 12px/1 var(--ui);color:var(--mute)}
+
+/* GEQ Assist */
+.geq{background:var(--panel);border:0;border-radius:var(--r);padding:11px 14px 12px}
+.geq-h em{font:500 11px/1 var(--ui);color:var(--sig)}
+.geq-body p{font-size:13px;color:var(--dim)}
+.geq-row b{font:500 17px/1.2 var(--ui);color:var(--red)}
+
+/* floating glass tab bar */
+.tabbar{height:62px;margin:0 14px 10px;padding:0 4px;border:0;border-radius:31px;background:rgba(30,30,33,.72);
+  -webkit-backdrop-filter:blur(24px) saturate(160%);backdrop-filter:blur(24px) saturate(160%);
+  box-shadow:inset 0 0 0 .5px rgba(255,255,255,.14),0 12px 32px rgba(0,0,0,.55)}
+body.framed .tabbar,body.status .tabbar{height:62px;padding:0 4px;margin-bottom:24px}
+.tabbar button{margin:5px 0;border-radius:26px;gap:3px;font:500 10px/1 var(--ui);letter-spacing:0;text-transform:none;color:#8E8E93}
+.tabbar button.on{color:var(--sig);background:rgba(255,255,255,.08)}
+.tabbar button.on::before{display:none}
+.tabbar svg{width:23px;height:23px;stroke-width:1.6}
+.tabbar button.pro-lock::after{content:'PRO';top:7px;left:calc(50% + 7px);font:700 7px/1 var(--ui);letter-spacing:.06em;color:var(--sig)}
+
+/* sheet + toast */
+.sheet{background:rgba(0,0,0,.6);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
+.sheet-card{background:#1C1C1F;border:0;border-radius:26px 26px 0 0;padding:22px 20px calc(18px + env(safe-area-inset-bottom))}
+.sheet-pill{border:0;border-radius:6px;background:var(--sig-soft);color:var(--sig);font:700 10px/1 var(--ui);padding:5px 8px}
+.sheet-card h2{font-family:var(--ui);font-weight:600;letter-spacing:-.03em;font-size:22px}
+.sheet-card .btn{height:50px;border-radius:15px}
+.toast{border:0;border-radius:14px;background:rgba(44,44,48,.9);-webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px);bottom:90px}
+
+/* Brand: brushed silver + metallic blue, matching the Balance Digital logo */
+.brand::before{background:radial-gradient(circle at 35% 30%,#BFEFFF 0%,#2AA9E0 45%,#0B5D86 100%);box-shadow:0 0 0 4px rgba(42,169,224,.16)}
+.brand-name{background:linear-gradient(180deg,#FFFFFF 0%,#D9D9DE 45%,#9A9AA2 100%);-webkit-background-clip:text;background-clip:text;color:transparent}
+.brand-name b{background:linear-gradient(180deg,#BFEFFF 0%,#2AA9E0 55%,#0E6E9E 100%);-webkit-background-clip:text;background-clip:text;color:transparent;font-weight:600}
+.seg button.on{background:linear-gradient(180deg,#48484D,#36363A)}

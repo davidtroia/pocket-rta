@@ -12,6 +12,12 @@ name: TestFlight
 # The app record (bundle ID com.balancedigitalllc.pocketrta) must exist in App Store Connect first.
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: "GitHub Mac to build on (try another when one pool has no free machines)"
+        type: choice
+        default: macos-latest
+        options: [macos-latest, macos-15-intel, macos-15]
 
 permissions:
   contents: read
@@ -22,7 +28,7 @@ concurrency:
 
 jobs:
   upload:
-    runs-on: macos-latest
+    runs-on: ${{ inputs.runner || 'macos-latest' }}
     timeout-minutes: 45
     env:
       APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
@@ -55,6 +61,14 @@ jobs:
               else: bad += 1; print(f"::error::{name} holds {got}. It should be {hint}.")
           sys.exit(1 if bad else 0)
           PY
+
+      - name: Use the newest Xcode 26
+        run: |
+          # App Store uploads must be built with Xcode 26 (the iOS 26 SDK); pick the newest one this Mac has.
+          x=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          if [ -z "$x" ]; then echo "::error::This Mac has no Xcode 26. Available: $(ls -d /Applications/Xcode*.app | xargs -n1 basename | tr '\n' ' ')"; exit 1; fi
+          sudo xcode-select -s "$x/Contents/Developer"
+          xcodebuild -version
 
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

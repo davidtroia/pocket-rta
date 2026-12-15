@@ -51,19 +51,29 @@ jobs:
           printf '%s\n' "$ASC_KEY_P8" > "$RUNNER_TEMP/keys/AuthKey_${ASC_KEY_ID}.p8"
           echo "KEY_PATH=$RUNNER_TEMP/keys/AuthKey_${ASC_KEY_ID}.p8" >> "$GITHUB_ENV"
 
-      - name: Archive (signed by Xcode with cloud-managed certificates)
+      - name: Archive
+        # Tries a development-signed archive first. A new team with no registered devices cannot get a
+        # development profile, so it falls back to an unsigned archive; the export step below signs it
+        # for the App Store either way, with cloud-managed certificates.
         run: |
-          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release \
-            -destination 'generic/platform=iOS' \
-            -archivePath "$RUNNER_TEMP/PocketRTA.xcarchive" \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "$KEY_PATH" \
-            -authenticationKeyID "$ASC_KEY_ID" \
-            -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
-            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
-            CODE_SIGN_STYLE=Automatic \
-            CURRENT_PROJECT_VERSION="${GITHUB_RUN_NUMBER}" \
-            archive
+          archive() {
+            xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release \
+              -destination 'generic/platform=iOS' \
+              -archivePath "$RUNNER_TEMP/PocketRTA.xcarchive" \
+              -allowProvisioningUpdates \
+              -authenticationKeyPath "$KEY_PATH" \
+              -authenticationKeyID "$ASC_KEY_ID" \
+              -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+              DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
+              CODE_SIGN_STYLE=Automatic \
+              CURRENT_PROJECT_VERSION="${GITHUB_RUN_NUMBER}" \
+              "$@" archive
+          }
+          if ! archive; then
+            echo "::warning::Signed archive failed; retrying unsigned (export signs it for the App Store)."
+            rm -rf "$RUNNER_TEMP/PocketRTA.xcarchive"
+            archive CODE_SIGNING_ALLOWED=NO
+          fi
 
       - name: Export and upload to App Store Connect
         run: |

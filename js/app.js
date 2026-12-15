@@ -441,8 +441,8 @@
     const g = cv.getContext('2d'); g.setTransform(d, 0, 0, d, 0, 0);
     return { g, W: r.width, H: r.height };
   }
-  const C = { teal: '#1A8FC0', tealHi: '#2BB3E8', steel: '#6F86B8', lav: '#A98BD0', lavHi: '#C3AEEA', amber: '#FFB020', red: '#FF4D4F', green: '#3DDC84', grid: '#141C27', grid2: '#1C2635', label: '#66758A' };
-  const MONO = '"Geist Mono", ui-monospace, Menlo, monospace';
+  const C = { teal: '#2AA9E0', tealHi: '#5CC4EE', steel: '#8E8E93', lav: '#2AA9E0', lavHi: '#8FDCF8', amber: '#FFD60A', red: '#FF453A', green: '#30D158', grid: '#121214', grid2: '#1D1D20', label: '#6E6E73', ink: '#F5F5F7', pop: 'rgba(28,28,30,.94)', popLine: 'rgba(255,255,255,.12)' };
+  const MONO = 'Geist, system-ui, -apple-system, sans-serif';   // chart labels use the UI face (tabular figures come from the font)
   const AXIS_F = [31.5, 63, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
   const AXIS_LBL = ['31', '63', '125', '250', '500', '1k', '2k', '4k', '8k', '16k'];
 
@@ -453,12 +453,12 @@
     }
     for (const f of AXIS_F) {
       const x = Math.round(x0 + xNorm(f) * pw) + 0.5;
-      g.strokeStyle = f === 1000 ? '#24324A' : C.grid2; g.beginPath(); g.moveTo(x, y0); g.lineTo(x, y0 + ph); g.stroke();
+      g.strokeStyle = f === 1000 ? '#2A2A2E' : C.grid2; g.beginPath(); g.moveTo(x, y0); g.lineTo(x, y0 + ph); g.stroke();
     }
   }
   function freqLabels(g, x0, y, pw) {
     g.font = `500 10px ${MONO}`; g.textAlign = 'center'; g.textBaseline = 'top';
-    AXIS_F.forEach((f, j) => { g.fillStyle = f === 1000 ? '#8D9BB0' : C.label; g.fillText(AXIS_LBL[j], Math.round(x0 + xNorm(f) * pw) + 0.5, y); });
+    AXIS_F.forEach((f, j) => { g.fillStyle = f === 1000 ? '#AEAEB2' : C.label; g.fillText(AXIS_LBL[j], Math.round(x0 + xNorm(f) * pw) + 0.5, y); });
   }
 
   // cursor (touch / mouse) readout
@@ -476,7 +476,7 @@
     const Lm = 34, Rm = 8, Tm = 10, Bm = 22, pw = W - Lm - Rm, ph = H - Tm - Bm;
     const top = S.rtaTop, range = S.rtaRange, bot = top - range;
     const y = db => Tm + (top - db) / range * ph, x = f => Lm + xNorm(f) * pw;
-    g.fillStyle = '#070A0E'; g.fillRect(0, 0, W, H);
+    g.clearRect(0, 0, W, H);
     // dB grid
     g.font = `500 10px ${MONO}`; g.textAlign = 'right'; g.textBaseline = 'middle';
     for (let db = bot; db <= top; db += 5) {
@@ -489,7 +489,7 @@
     // bars
     if (!cv._grad || cv._gradKey !== H + ':' + top) {
       const gr = g.createLinearGradient(0, Tm + ph, 0, Tm);
-      gr.addColorStop(0, '#0B3550'); gr.addColorStop(0.45, '#1A8FC0'); gr.addColorStop(0.74, '#3FC1EE'); gr.addColorStop(0.87, C.amber); gr.addColorStop(1, C.red);
+      gr.addColorStop(0, '#021420'); gr.addColorStop(0.42, '#0B4F74'); gr.addColorStop(0.72, '#2AA9E0'); gr.addColorStop(0.9, '#8FDCF8'); gr.addColorStop(1, '#EAF8FF');
       cv._grad = gr; cv._gradKey = H + ':' + top;
     }
     const bands = curBands(), gap = S.res >= 12 ? 1 : S.res >= 6 ? 1.5 : 2, dpr = DPR(), sn = v => Math.round(v * dpr) / dpr;   // snap to device pixels so edges stay crisp
@@ -499,10 +499,10 @@
       const x0 = sn(x(bands[b].lo) + gap / 2), x1 = sn(x(bands[b].hi) - gap / 2), yy = sn(y(lv));
       g.fillRect(x0, yy, x1 - x0, Tm + ph - yy);
     }
-    g.fillStyle = 'rgba(255,255,255,.5)';
+    g.fillStyle = 'rgba(220,244,255,.75)';
     for (let b = 0; b < bands.length; b++) { const lv = R.disp[b]; if (lv <= bot) continue; const x0 = sn(x(bands[b].lo) + gap / 2), x1 = sn(x(bands[b].hi) - gap / 2); g.fillRect(x0, sn(y(lv)), x1 - x0, 1 / dpr); }
     // peak hold: one device-pixel-thin cap
-    g.fillStyle = C.amber;
+    g.fillStyle = C.ink;
     for (let b = 0; b < bands.length; b++) { const pk = R.peak[b]; if (pk <= bot) continue; const x0 = sn(x(bands[b].lo) + gap / 2), x1 = sn(x(bands[b].hi) - gap / 2); g.fillRect(x0, sn(y(pk)) - 1, x1 - x0, 2 / dpr * 1.5); }
     // GEQ Assist: suggested fader cut above the offending band
     if (S.res === 0) for (const s of G.list) {
@@ -524,7 +524,7 @@
       }
       g.lineTo(px, py);
       g.lineJoin = 'round'; g.lineCap = 'round';
-      g.strokeStyle = '#E6DCFF'; g.lineWidth = 1.25; g.stroke();
+      g.strokeStyle = 'rgba(245,245,247,.9)'; g.lineWidth = 1.4; g.stroke();
     }
     // cursor
     const cur = CURSOR.rta;
@@ -532,12 +532,12 @@
       const f = F_MIN * 2 ** ((cur.x - Lm) / pw * LOG_SPAN);
       let b = bands.findIndex(bd => f >= bd.lo && f < bd.hi); if (b < 0) b = bands.length - 1;
       const bd = bands[b], cx = (x(bd.lo) + x(bd.hi)) / 2;
-      g.strokeStyle = 'rgba(232,238,246,.55)'; g.setLineDash([3, 3]); g.beginPath(); g.moveTo(cx, Tm); g.lineTo(cx, Tm + ph); g.stroke(); g.setLineDash([]);
+      g.strokeStyle = 'rgba(245,245,247,.5)'; g.setLineDash([3, 3]); g.beginPath(); g.moveTo(cx, Tm); g.lineTo(cx, Tm + ph); g.stroke(); g.setLineDash([]);
       const txt = `${fmtHzU(S.res <= 3 ? bd.nominal : bd.fc)}  ${R.disp[b].toFixed(1)} dB`;
       g.font = `600 11px ${MONO}`; const tw = g.measureText(txt).width + 16;
       const bx = clamp(cx - tw / 2, Lm + 2, Lm + pw - tw - 2);
-      g.fillStyle = 'rgba(18,26,37,.95)'; roundRect(g, bx, Tm + 6, tw, 22, 2); g.fill(); g.strokeStyle = '#2B3A50'; g.stroke();
-      g.fillStyle = '#E8EEF6'; g.textAlign = 'left'; g.textBaseline = 'middle'; g.fillText(txt, bx + 8, Tm + 17);
+      g.fillStyle = C.pop; roundRect(g, bx, Tm + 6, tw, 22, 11); g.fill(); g.strokeStyle = C.popLine; g.stroke();
+      g.fillStyle = C.ink; g.textAlign = 'left'; g.textBaseline = 'middle'; g.fillText(txt, bx + 8, Tm + 17);
     }
     if (R.frozen) badge(g, Lm + pw - 8, Tm + 8, 'FROZEN', C.tealHi);
     g.restore();
@@ -545,7 +545,7 @@
   function roundRect(g, x, y, w, h, r) { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); }
   function badge(g, xr, yt, txt, col) {
     g.font = `700 10px ${MONO}`; const w = g.measureText(txt).width + 14;
-    g.fillStyle = 'rgba(7,10,14,.85)'; roundRect(g, xr - w, yt, w, 20, 2); g.fill(); g.strokeStyle = col; g.lineWidth = 1; g.stroke();
+    g.fillStyle = 'rgba(0,0,0,.72)'; roundRect(g, xr - w, yt, w, 20, 10); g.fill(); g.strokeStyle = col; g.lineWidth = 1; g.stroke();
     g.fillStyle = col; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(txt, xr - w / 2, yt + 10.5);
   }
 
@@ -553,11 +553,11 @@
   const SPEC_ROWS = 600;
   const specOff = document.createElement('canvas'); specOff.width = NF; specOff.height = SPEC_ROWS;
   const specG = specOff.getContext('2d');
-  specG.fillStyle = '#05070A'; specG.fillRect(0, 0, NF, SPEC_ROWS);
+  specG.fillStyle = '#000'; specG.fillRect(0, 0, NF, SPEC_ROWS);
   const specRow = specG.createImageData(NF, 1);
   let specW = SPEC_ROWS - 1;
   const LUT = (() => {
-    const stops = [[0, [5, 7, 10]], [0.16, [20, 28, 74]], [0.36, [26, 110, 170]], [0.52, [43, 179, 232]], [0.66, [61, 220, 132]], [0.8, [255, 210, 63]], [0.92, [255, 77, 79]], [1, [255, 236, 236]]];
+    const stops = [[0, [0, 0, 0]], [0.16, [4, 18, 36]], [0.36, [9, 64, 104]], [0.54, [22, 128, 190]], [0.7, [42, 169, 224]], [0.84, [143, 220, 248]], [0.94, [214, 242, 255]], [1, [255, 255, 255]]];
     const lut = new Uint8ClampedArray(256 * 3);
     for (let i = 0; i < 256; i++) {
       const t = i / 255; let k = 0; while (k < stops.length - 2 && t > stops[k + 1][0]) k++;
@@ -575,11 +575,11 @@
     specG.putImageData(specRow, 0, specW);
     specW = (specW - 1 + SPEC_ROWS) % SPEC_ROWS;
   }
-  function clearSpec() { specG.fillStyle = '#05070A'; specG.fillRect(0, 0, NF, SPEC_ROWS); }
+  function clearSpec() { specG.fillStyle = '#000'; specG.fillRect(0, 0, NF, SPEC_ROWS); }
   function drawSpec() {
     const cv = $('#specCanvas'); const { g, W, H } = fit(cv);
     const Lm = 34, Rm = 20, Tm = 8, Bm = 22, pw = W - Lm - Rm, ph = H - Tm - Bm;
-    g.fillStyle = '#070A0E'; g.fillRect(0, 0, W, H);
+    g.clearRect(0, 0, W, H);
     g.imageSmoothingEnabled = true;
     const r0 = specW + 1, n1 = SPEC_ROWS - r0, sy = ph / SPEC_ROWS;
     if (n1 > 0) g.drawImage(specOff, 0, r0, NF, n1, Lm, Tm, pw, n1 * sy);
@@ -597,10 +597,10 @@
     const cur = CURSOR.spectro;
     if (cur && cur.x >= Lm && cur.x <= Lm + pw && cur.y >= Tm && cur.y <= Tm + ph) {
       const f = F_MIN * 2 ** ((cur.x - Lm) / pw * LOG_SPAN), t = (cur.y - Tm) / ph * span;
-      g.strokeStyle = 'rgba(232,238,246,.6)'; g.setLineDash([3, 3]); g.beginPath(); g.moveTo(cur.x, Tm); g.lineTo(cur.x, Tm + ph); g.moveTo(Lm, cur.y); g.lineTo(Lm + pw, cur.y); g.stroke(); g.setLineDash([]);
+      g.strokeStyle = 'rgba(245,245,247,.55)'; g.setLineDash([3, 3]); g.beginPath(); g.moveTo(cur.x, Tm); g.lineTo(cur.x, Tm + ph); g.moveTo(Lm, cur.y); g.lineTo(Lm + pw, cur.y); g.stroke(); g.setLineDash([]);
       const txt = `${fmtHzU(f)}  −${t.toFixed(1)} s`; g.font = `600 11px ${MONO}`; const tw = g.measureText(txt).width + 16;
       const bx = clamp(cur.x + 8, Lm + 2, Lm + pw - tw - 2), by = clamp(cur.y - 30, Tm + 4, Tm + ph - 26);
-      g.fillStyle = 'rgba(18,26,37,.95)'; roundRect(g, bx, by, tw, 22, 2); g.fill(); g.fillStyle = '#E8EEF6'; g.textAlign = 'left'; g.fillText(txt, bx + 8, by + 11);
+      g.fillStyle = C.pop; roundRect(g, bx, by, tw, 22, 11); g.fill(); g.fillStyle = C.ink; g.textAlign = 'left'; g.fillText(txt, bx + 8, by + 11);
     }
     if (R.specPaused) badge(g, Lm + pw - 8, Tm + 8, 'PAUSED', C.lavHi);
   }
@@ -615,16 +615,16 @@
     if (L.histCount === 0) { mx = 90; mn = 50; }
     let top = Math.ceil((mx + 5) / 10) * 10, bot = Math.floor((mn - 5) / 10) * 10; if (top - bot < 30) bot = top - 30;
     const y = v => Tm + (top - v) / (top - bot) * ph;
-    g.fillStyle = '#070A0E'; g.fillRect(0, 0, W, H);
+    g.clearRect(0, 0, W, H);
     g.font = `600 10px ${MONO}`; g.fillStyle = C.label; g.textAlign = 'left'; g.textBaseline = 'top';
-    g.fillText('LEVEL HISTORY · 2 MIN', 10, 7);
+    g.fillText('Level history · 2 min', 10, 7);
     g.textAlign = 'right'; g.textBaseline = 'middle';
     for (let v = bot; v <= top; v += 10) { const yy = Math.round(y(v)) + 0.5; g.strokeStyle = C.grid2; g.lineWidth = 1; g.beginPath(); g.moveTo(Lm, yy); g.lineTo(Lm + pw, yy); g.stroke(); g.fillText(String(v), Lm - 5, yy); }
     g.textAlign = 'center'; g.textBaseline = 'top';
     for (let s = 0; s <= 120; s += 30) { const xx = Lm + pw - s / 120 * pw; g.fillText(s === 0 ? 'now' : '−' + s + 's', clamp(xx, Lm + 12, Lm + pw - 12), Tm + ph + 5); }
     if (85 > bot && 85 < top) {
-      const yy = Math.round(y(85)) + 0.5; g.strokeStyle = 'rgba(255,176,32,.6)'; g.setLineDash([4, 4]); g.beginPath(); g.moveTo(Lm, yy); g.lineTo(Lm + pw, yy); g.stroke(); g.setLineDash([]);
-      g.fillStyle = C.amber; g.textAlign = 'left'; g.textBaseline = 'bottom'; g.fillText('85 dB', Lm + 4, yy - 2);
+      const yy = Math.round(y(85)) + 0.5; g.strokeStyle = 'rgba(245,245,247,.28)'; g.setLineDash([4, 4]); g.beginPath(); g.moveTo(Lm, yy); g.lineTo(Lm + pw, yy); g.stroke(); g.setLineDash([]);
+      g.fillStyle = '#AEAEB2'; g.textAlign = 'left'; g.textBaseline = 'bottom'; g.fillText('85 dB', Lm + 4, yy - 2);
     }
     const n = L.histCount; if (n < 2) return;
     g.save(); g.beginPath(); g.rect(Lm, Tm, pw, ph); g.clip();
@@ -633,7 +633,7 @@
     const xEnd = Lm + pw - (n - 1) / (L.histN - 1) * pw;
     g.strokeStyle = C.tealHi; g.lineWidth = 1.6; g.lineJoin = 'round'; g.stroke();
     g.lineTo(xEnd, Tm + ph); g.lineTo(Lm + pw, Tm + ph); g.closePath();
-    const fg = g.createLinearGradient(0, Tm, 0, Tm + ph); fg.addColorStop(0, 'rgba(43,179,232,.32)'); fg.addColorStop(1, 'rgba(43,179,232,0)'); g.fillStyle = fg; g.fill();
+    const fg = g.createLinearGradient(0, Tm, 0, Tm + ph); fg.addColorStop(0, 'rgba(42,169,224,.30)'); fg.addColorStop(1, 'rgba(42,169,224,0)'); g.fillStyle = fg; g.fill();
     g.restore();
   }
 
@@ -642,18 +642,18 @@
     const cv = $('#genCanvas'); const { g, W, H } = fit(cv);
     const Lm = 30, Rm = 4, Tm = 4, Bm = 16, pw = W - Lm - Rm, ph = H - Tm - Bm, top = 0, range = 80;
     const y = db => Tm + (top - db) / range * ph, x = f => Lm + xNorm(f) * pw;
-    g.fillStyle = '#070A0E'; g.fillRect(0, 0, W, H);
+    g.clearRect(0, 0, W, H);
     g.font = `500 9px ${MONO}`; g.textAlign = 'right'; g.textBaseline = 'middle';
     for (let db = top; db >= top - range; db -= 20) { const yy = Math.round(y(db)) + 0.5; g.strokeStyle = C.grid2; g.lineWidth = 1; g.beginPath(); g.moveTo(Lm, yy); g.lineTo(Lm + pw, yy); g.stroke(); g.fillStyle = C.label; g.fillText(String(db), Lm - 5, yy); }
     freqGrid(g, Lm, Tm, pw, ph); g.font = `500 9px ${MONO}`;
     g.textAlign = 'center'; g.textBaseline = 'top';
     AXIS_F.forEach((f, j) => { if (j % 2 === 1 || f === 16000) { g.fillStyle = C.label; g.fillText(AXIS_LBL[j], x(f), Tm + ph + 4); } });
     if (!(A.genPlaying && A.ctx && A.ctx.state === 'running')) {
-      g.font = `600 11px ${MONO}`; g.fillStyle = C.label; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('SIGNAL OFF · dBFS', Lm + pw / 2, Tm + ph / 2); return;
+      g.font = `600 11px ${MONO}`; g.fillStyle = C.label; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('Signal off · dBFS', Lm + pw / 2, Tm + ph / 2); return;
     }
     analyserToFine(A.genAn, A.mapGen, genFine, 1);
     const bands = BANDS[3]; g.fillStyle = C.teal;
-    const gr = g.createLinearGradient(0, Tm + ph, 0, Tm); gr.addColorStop(0, '#0B3550'); gr.addColorStop(0.6, C.teal); gr.addColorStop(1, C.lavHi); g.fillStyle = gr;
+    const gr = g.createLinearGradient(0, Tm + ph, 0, Tm); gr.addColorStop(0, '#021420'); gr.addColorStop(0.6, '#2AA9E0'); gr.addColorStop(1, '#EAF8FF'); g.fillStyle = gr;
     for (const bd of bands) { let s = 0; for (let i = bd.i0; i < bd.i1; i++) s += genFine[i]; const lv = pToDb(s); if (lv <= top - range) continue; const x0 = x(bd.lo) + 1.5, x1 = x(bd.hi) - 1.5, yy = y(Math.min(lv, top)); g.fillRect(x0, yy, x1 - x0, Tm + ph - yy); }
   }
 

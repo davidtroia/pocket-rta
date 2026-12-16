@@ -2,7 +2,7 @@
   "name": "pocket-rta",
   "private": true,
   "scripts": {
-    "test": "node test/pro.test.js && node test/geq.test.js && node test/dsp.test.js && node test/smaart.test.js",
+    "test": "node test/pro.test.js && node test/geq.test.js && node test/dsp.test.js && node test/smaart.test.js && node test/ipad.test.js",
     "build:web": "node tools/build-web.js"
   },
   "devDependencies": {

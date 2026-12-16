@@ -920,7 +920,8 @@
 
   // ---------------- wiring ----------------
   function init() {
-    const framed = !NATIVE && (Q.get('frame') === '1' || (Q.get('frame') !== '0' && window.innerWidth > 520 && window.innerHeight > 600));
+    const C0 = window.Capacitor, IN_APP = !!(NATIVE || (C0 && C0.isNativePlatform && C0.isNativePlatform()));   // the app fills the screen on iPhone and iPad
+    const framed = !IN_APP && (Q.get('frame') === '1' || (Q.get('frame') !== '0' && window.innerWidth > 520 && window.innerHeight > 600));
     document.body.classList.toggle('framed', framed);
     if (Q.get('status') === '1') document.body.classList.add('status');
     if (Q.has('shot')) document.body.classList.add('shot');

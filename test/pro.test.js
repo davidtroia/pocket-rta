@@ -23,7 +23,7 @@ const BUY_OK = `localStorage.setItem('stubPro','1'); return true;`;
 
 (async () => {
   await new Promise(r => server.listen(0, '127.0.0.1', r));
-  const base = `http://127.0.0.1:${server.address().port}/index.html?frame=0`;
+  const base = `http://127.0.0.1:${server.address().port}/index.html?frame=0&sim=1`;   // sim=1: start on the simulated signal
   const b = await chromium.launch();
   const open = async (init, url = base, pre) => {
     const c = await b.newContext({ viewport: { width: 390, height: 844 } }); const p = await c.newPage();
@@ -101,7 +101,7 @@ const BUY_OK = `localStorage.setItem('stubPro','1'); return true;`;
   const CAP = `window.__calls=[];window.Capacitor={isNativePlatform:()=>true,registerPlugin:n=>new Proxy({},{get:(t,m)=>async()=>{window.__calls.push(n+'.'+String(m));return m==='isPro'?{pro:false}:m==='buy'||m==='restore'?{pro:true}:m==='getProduct'?{price:'$1.99'}:m==='micPermission'||m==='requestMic'?{state:'granted'}:{}}})};`
     // a stand-in microphone (a silent Web Audio stream), since the app opens the mic on launch inside the native app
     + `navigator.mediaDevices.getUserMedia=async()=>new AudioContext().createMediaStreamDestination().stream;`;
-  p = await open(CAP);
+  p = await open(CAP, base.replace('&sim=1', ''));   // the real app start: the mic opens on its own
   ok('shim: bridge exists inside the native app', await p.evaluate(() => typeof window.PocketRTANative === 'object' && ['isPro', 'buyPro', 'restorePro', 'prepareAudio'].every(k => typeof PocketRTANative[k] === 'function')));
   ok('shim: Pro features are locked in the native app', await screen(p) === 'rta' && !(await p.evaluate(() => PocketRTA.isPro())));
   // This browser wants a tap before audio may run, so the app shows its one "Tap to start listening" panel.

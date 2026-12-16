@@ -21,7 +21,7 @@ async function run(samples, geqSet, ms = 3500) {
   try {
     const p = await (await b.newContext({ viewport: { width: 390, height: 844 }, permissions: ['microphone'] })).newPage();
     const errs = []; p.on('pageerror', e => errs.push(e.message));
-    await p.goto(`http://127.0.0.1:${server.address().port}/index.html?frame=0&fresh=1&res=0&geqSet=${geqSet}`);
+    await p.goto(`http://127.0.0.1:${server.address().port}/index.html?frame=0&fresh=1&sim=1&res=0&geqSet=${geqSet}`);
     await p.evaluate(() => PocketRTA.enableMic()); await p.waitForFunction(() => PocketRTA.A.src === 'mic', null, { timeout: 10000 });
     await p.waitForTimeout(ms);
     const list = await p.evaluate(() => PocketRTA.G.list.map(s => ({ band: s.band, cut: s.cut, prom: s.prom })));

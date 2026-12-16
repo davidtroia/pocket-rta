@@ -33,15 +33,20 @@ const STUB = state => `
     onInterruption: cb => { window.__interrupt = cb; },
   };`;
 
+const HIDDEN = `window.__hidden = false;
+  Object.defineProperty(document, 'hidden', { configurable: true, get: () => window.__hidden });
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (window.__hidden ? 'hidden' : 'visible') });`;
+
 async function app(state, fn, opts = {}) {
-  const args = ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', `--use-file-for-fake-audio-capture=${wav}`,
+  // opts.web: a plain browser, no native bridge. opts.deny: the browser blocks the microphone.
+  const args = ['--use-fake-device-for-media-stream', ...(opts.deny ? [] : ['--use-fake-ui-for-media-stream']), `--use-file-for-fake-audio-capture=${wav}`,
     `--autoplay-policy=${opts.gesture ? 'user-gesture-required' : 'no-user-gesture-required'}`];
   const b = await chromium.launch({ args });
   try {
-    const c = await b.newContext({ viewport: { width: 390, height: 844 }, permissions: ['microphone'] });
+    const c = await b.newContext({ viewport: { width: 390, height: 844 }, permissions: opts.deny ? [] : ['microphone'] });
     const p = await c.newPage(); const errs = [];
     p.on('pageerror', e => errs.push(e.message));
-    await p.addInitScript(STUB(state));
+    await p.addInitScript(opts.web ? HIDDEN : STUB(state));
     // An engine like WKWebView can be configured to keep audio suspended until the first tap. Chromium lets audio run
     // while the mic is open, so model that engine: contexts start suspended and resume() waits for a tap.
     if (opts.gesture) await p.addInitScript(`
@@ -166,11 +171,38 @@ const setHidden = (p, h) => p.evaluate(h => { window.__hidden = h; document.disp
     const s = await splDb(p); ok('SPL still live (94 dB)', Math.abs(s - 94) < 1.5, s.toFixed(1));
   });
 
-  console.log('\n== in a browser (no native bridge) nothing changes: simulated signal until asked ==');
+  console.log('\n== browser: the same as the app, straight into a live reading ==');
+  await app(null, async p => {
+    ok('browser listening with no tap', await live(p));
+    await p.waitForTimeout(2500);
+    ok('browser button shows LIVE', (await label(p)) === 'LIVE', await label(p));
+    const s = await splDb(p); ok('browser SPL live (94 dB)', Math.abs(s - 94) < 1, s.toFixed(1));
+    const r = await rtaDb(p); ok('browser RTA live (94 dB)', Math.abs(r - 94) < 1.5, r);
+    await p.click('#srcChip');
+    ok('browser tap pauses', (await label(p)) === 'PAUSED' && await p.evaluate(() => PocketRTA.A.stream === null));
+    await p.click('#srcChip');
+    ok('browser tap resumes', await live(p));
+    await setHidden(p, true);
+    ok('browser lets go of the mic when the tab is hidden', await p.evaluate(() => PocketRTA.A.stream === null));
+    await setHidden(p, false);
+    ok('browser listens again when the tab is back', await live(p));
+  }, { web: true });
+
+  console.log('\n== browser: microphone blocked, a clear message with Try again ==');
+  await app(null, async p => {
+    await p.waitForFunction(() => !document.querySelector('#micGate').hidden, null, { timeout: 8000 }).catch(() => {});
+    ok('browser blocked panel shown', (await gate(p)) === 'denied', await gate(p));
+    ok('browser panel offers Try again, not Open Settings', (await p.evaluate(() => document.querySelector('#gateBtn').textContent)) === 'Try again');
+    ok('browser panel explains where to allow the mic', /browser/.test(await p.evaluate(() => document.querySelector('#gateText').textContent)));
+    await p.click('#gateAlt');
+    ok('the simulated signal is still one tap away', (await p.evaluate(() => PocketRTA.A.src)) === 'sim' && (await label(p)) === 'SIM' && (await gate(p)) === null);
+  }, { web: true, deny: true });
+
+  console.log('\n== ?sim=1 (screenshots and tests only) starts on the simulated signal ==');
   {
     const b = await chromium.launch(); const p = await (await b.newContext()).newPage();
-    await p.goto(`http://127.0.0.1:${server.address().port}/index.html?fresh=1&frame=0`); await p.waitForTimeout(800);
-    ok('browser starts on the simulated signal', (await p.evaluate(() => PocketRTA.A.src)) === 'sim' && (await label(p)) === 'SIM');
+    await p.goto(`http://127.0.0.1:${server.address().port}/index.html?fresh=1&frame=0&sim=1`); await p.waitForTimeout(800);
+    ok('?sim=1 starts on the simulated signal', (await p.evaluate(() => PocketRTA.A.src)) === 'sim' && (await label(p)) === 'SIM');
     await b.close();
   }
 

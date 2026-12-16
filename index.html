@@ -47,11 +47,12 @@
             <div class="ro"><span class="ro-k">Peak band</span><span class="ro-v"><b id="rtaPeakF">--</b><i id="rtaPeakL">-- dB</i></span></div>
             <div class="ro"><span class="ro-k">Averaging</span><span class="ro-v"><b id="rtaAvgK">Fast</b><i id="rtaAvgT">τ 125 ms</i></span></div>
           </div>
-          <div class="geq" id="geqPanel" hidden>
-            <div class="geq-h"><span>Ring-out</span><em id="geqSetTxt">28-band GEQ</em></div>
+          <div class="plot"><canvas id="rtaCanvas"></canvas></div>
+          <!-- Ring-out tips: one slim line under the graph, so they never cover the bars -->
+          <div class="geq" id="geqPanel" role="status" aria-live="polite" hidden>
+            <div class="geq-h"><span>Ring-out</span><em id="geqSetTxt">28-band</em></div>
             <div class="geq-body" id="geqBody"></div>
           </div>
-          <div class="plot"><canvas id="rtaCanvas"></canvas></div>
           <div class="controls">
             <div class="ctl-row">
               <div class="ctl grow"><span class="ctl-k">Resolution</span>
@@ -183,6 +184,7 @@
               <div class="row"><span>Sample rate</span><b id="setRate">—</b></div>
               <div class="row"><span>Analyzer</span><b id="setFFT">8192-pt FFT · Blackman</b></div>
               <div class="row"><span>Channels</span><b id="setCh">—</b></div>
+              <div class="row"><span>Analyzer check</span><b id="setCheck">—</b></div>
               <div class="row"><span>Processing</span><b>Raw · AGC/AEC/NS off</b></div>
               <div class="row row-btn"><button class="btn wide accent" id="micToggle" type="button">Use microphone</button></div>
             </div>
@@ -209,7 +211,7 @@
 
             <h3 class="set-h">Display</h3>
             <div class="group">
-              <div class="row"><span>Scale top</span><div class="seg compact" data-key="rtaTop"><button data-v="80">80</button><button data-v="100">100</button><button data-v="120">120</button><button data-v="140">140</button></div></div>
+              <div class="row"><span>Scale top</span><div class="seg compact" data-key="rtaTop"><button data-v="0">Auto</button><button data-v="80">80</button><button data-v="100">100</button><button data-v="120">120</button><button data-v="140">140</button></div></div>
               <div class="row"><span>RTA range</span><div class="seg compact" data-key="rtaRange"><button data-v="40">40</button><button data-v="60">60</button><button data-v="80">80</button></div></div>
             </div>
 

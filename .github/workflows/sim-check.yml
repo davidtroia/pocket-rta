@@ -1,0 +1,61 @@
+name: iOS simulator check
+
+# Runs the real iOS app (Debug, Xcode 27, iOS 27 SDK) in an iPhone simulator and prints what the app reports about itself:
+# whether it detects that it is inside the native app, the microphone start-up, and the analyser self-check. The app's
+# console lines start with [PocketRTA]; Capacitor forwards them to the app's standard output in Debug builds.
+on:
+  workflow_dispatch:
+  push:
+    branches: ['claude/same-everywhere']
+    paths: ['ios/**', 'js/**', 'index.html', 'capacitor.config.json', '.github/workflows/sim-check.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: xcode-27
+    timeout-minutes: 40
+    steps:
+      - name: Use the newest Xcode 27
+        run: |
+          x=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | grep -viE 'beta|_rc' | sort -V | tail -1)
+          sudo xcode-select -s "$x/Contents/Developer"; xcodebuild -version
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm run build:web
+      - run: npx cap sync ios
+      - name: Build for the simulator
+        run: |
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build | tail -3
+      - name: Boot an iPhone simulator
+        id: sim
+        run: |
+          xcrun simctl list runtimes
+          rt=$(xcrun simctl list runtimes -j | python3 -c "import json,sys; r=[x for x in json.load(sys.stdin)['runtimes'] if x['platform']=='iOS' and x['isAvailable']]; r.sort(key=lambda x:[int(p) for p in x['version'].split('.')]); print(r[-1]['identifier'])")
+          dt=$(xcrun simctl list devicetypes -j | python3 -c "import json,sys; d=[x['identifier'] for x in json.load(sys.stdin)['devicetypes'] if 'iPhone' in x['name'] and 'Pro' in x['name']]; print(d[-1])")
+          udid=$(xcrun simctl create prta "$dt" "$rt"); echo "udid=$udid" >> "$GITHUB_OUTPUT"
+          xcrun simctl boot "$udid"; xcrun simctl bootstatus "$udid" -b
+          echo "Booted $dt on $rt"
+      - name: Install, grant the microphone, launch and collect the app's own report
+        run: |
+          udid=${{ steps.sim.outputs.udid }}
+          app=$(find build/Build/Products -name 'App.app' -maxdepth 3 | head -1)
+          xcrun simctl install "$udid" "$app"
+          xcrun simctl privacy "$udid" grant microphone com.balancedigitalllc.pocketrta || true
+          ( xcrun simctl launch --console-pty --terminate-running-process "$udid" com.balancedigitalllc.pocketrta > launch.log 2>&1 & echo $! > pid ); sleep 25
+          xcrun simctl io "$udid" screenshot shot.png || true
+          kill "$(cat pid)" 2>/dev/null || true
+          echo "===== app report ====="; grep -E "PocketRTA|⚡️|Capacitor|error|Error" launch.log | head -80 || true
+          { echo '### iOS simulator report'; echo '```'; grep -E "\[PocketRTA\]" launch.log | head -40; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sim-report
+          path: |
+            launch.log
+            shot.png

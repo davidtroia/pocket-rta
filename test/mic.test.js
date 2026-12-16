@@ -47,6 +47,9 @@ async function app(state, fn, opts = {}) {
     const p = await c.newPage(); const errs = [];
     p.on('pageerror', e => errs.push(e.message));
     await p.addInitScript(opts.web ? HIDDEN : STUB(state));
+    // opts.skew: an engine whose AnalyserNode reads that many dB too high (the self-check must find and undo it)
+    if (opts.skew) await p.addInitScript(`{ const f = AnalyserNode.prototype.getFloatFrequencyData;
+      AnalyserNode.prototype.getFloatFrequencyData = function (d) { f.call(this, d); for (let i = 0; i < d.length; i++) d[i] += ${opts.skew}; }; }`);
     // An engine like WKWebView can be configured to keep audio suspended until the first tap. Chromium lets audio run
     // while the mic is open, so model that engine: contexts start suspended and resume() waits for a tap.
     if (opts.gesture) await p.addInitScript(`
@@ -170,6 +173,34 @@ const setHidden = (p, h) => p.evaluate(h => { window.__hidden = h; document.disp
     await p.waitForTimeout(2000);
     const s = await splDb(p); ok('SPL still live (94 dB)', Math.abs(s - 94) < 1.5, s.toFixed(1));
   });
+
+  console.log('\n== analyzer self-check: a normal engine needs no correction ==');
+  await app('granted', async p => {
+    await live(p);
+    await p.waitForFunction(() => PocketRTA.PROBE[8192] !== undefined && PocketRTA.PROBE[2048] !== undefined, null, { timeout: 8000 }).catch(() => {});
+    const e = await p.evaluate(() => [PocketRTA.PROBE[8192], PocketRTA.PROBE[2048]]);
+    ok('self-check ran for both analyser sizes', e[0] !== undefined && e[1] !== undefined, JSON.stringify(e));
+    ok('Chromium analyser reads within 0.5 dB of the expected level', Math.abs(e[0]) <= 0.5 && Math.abs(e[1]) <= 0.5, JSON.stringify(e));
+    await p.evaluate(() => PocketRTA.show('settings')); await p.waitForTimeout(200);
+    ok('Settings shows the check passed', /^OK/.test(await p.evaluate(() => document.querySelector('#setCheck').textContent)), await p.evaluate(() => document.querySelector('#setCheck').textContent));
+    await p.evaluate(() => PocketRTA.show('rta')); await p.waitForTimeout(2500);
+    ok('auto scale: top is 100 dB for a 94 dB tone', (await p.evaluate(() => PocketRTA.rtaTopNow())) === 100, await p.evaluate(() => PocketRTA.rtaTopNow()));
+  });
+
+  console.log('\n== analyzer self-check: an engine that reads 30 dB high is corrected ==');
+  await app('granted', async p => {
+    await live(p);
+    await p.waitForFunction(() => PocketRTA.PROBE[8192] !== undefined, null, { timeout: 8000 }).catch(() => {});
+    const e = await p.evaluate(() => PocketRTA.PROBE[8192]);
+    ok('self-check measures the +30 dB error', Math.abs(e - 30) < 0.5, e);
+    await p.waitForTimeout(2500);
+    const r = await rtaDb(p); ok('RTA overall still reads the true 94 dB', Math.abs(r - 94) < 1.5, r);
+    const s = await splDb(p); ok('SPL (time domain) agrees at 94 dB', Math.abs(s - 94) < 1, s.toFixed(1));
+    ok('bars do not pin: auto scale top is 100 dB', (await p.evaluate(() => PocketRTA.rtaTopNow())) === 100, await p.evaluate(() => PocketRTA.rtaTopNow()));
+    await p.evaluate(() => PocketRTA.show('settings')); await p.waitForTimeout(200);
+    const t = await p.evaluate(() => document.querySelector('#setCheck').textContent);
+    ok('Settings shows the correction', /Corrected −30\.0 dB/.test(t), t);
+  }, { skew: 30 });
 
   console.log('\n== browser: the same as the app, straight into a live reading ==');
   await app(null, async p => {

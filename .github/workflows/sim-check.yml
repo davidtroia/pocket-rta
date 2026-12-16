@@ -52,6 +52,12 @@ jobs:
           kill "$(cat pid)" 2>/dev/null || true
           echo "===== app report ====="; grep -E "PocketRTA|⚡️|Capacitor|error|Error" launch.log | head -80 || true
           { echo '### iOS simulator report'; echo '```'; grep -E "\[PocketRTA\]" launch.log | head -40; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          # Fail when the app does not come up as the native app with its own plugins working.
+          bad=0
+          if grep -q "STARTUP JS ERROR" launch.log; then echo "::error::A script failed at startup (see the report above)."; bad=1; fi
+          if grep -q "Error loading plugin" launch.log; then echo "::error::The page called a native plugin the app did not register."; bad=1; fi
+          grep -q '\[PocketRTA\] start {"native":true,"nativeMic":true' launch.log || { echo "::error::The app did not detect that it runs inside the native app."; bad=1; }
+          exit $bad
       - uses: actions/upload-artifact@v4
         if: always()
         with:

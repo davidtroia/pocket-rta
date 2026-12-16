@@ -26,7 +26,7 @@ python3 -m http.server 8765
 | **SPL** | Large dB SPL readout, A/C/Z weighting, Fast/Slow. Leq, Max, Min, integration time and a 2-minute level history with an 85 dB line. |
 | **Waterfall** | Scrolling spectrogram at 1/24-octave resolution. 10/30/60 s history, 40/60/80 dB range, live dominant-frequency readout. |
 | **Generator** | Pink noise, white noise, sine (20 Hz–20 kHz, ±⅓-octave steps, presets) and a log sweep (1/5/10/20 s), all played through Web Audio. Level is set in dBFS RMS, with a live output meter and output spectrum. |
-| **GEQ view** (RTA screen, Pro) | A 1/3-octave view limited to the bands of your console's graphic EQ (28-band 31.5 Hz–16 kHz or 31-band 20 Hz–20 kHz, set in Settings). The ring-out helper flags a narrow peak that stays well above its surroundings for a second and says which fader to pull down and roughly how far (2 to 6 dB, a starting point). It listens only: you move the faders. Use it with the mics open and no music playing. |
+| **GEQ view / ring-out tips** (RTA screen, Pro) | A 1/3-octave view limited to the bands of your console's graphic EQ (28-band 31.5 Hz–16 kHz or 31-band 20 Hz–20 kHz, set in Settings). The ring-out helper flags a narrow peak that stays well above its surroundings for a second and says which fader to pull down and roughly how far (2 to 6 dB, a starting point). It listens only: you move the faders. Use it with the mics open and no music playing. |
 | **Settings** | Input source, device picker, sample rate, analyzer details. Mic calibration (manual offset, or 3-second auto-calibration against a 94/104/114 dB reference). Display scale. About screen. |
 
 Settings are saved in `localStorage`. Live input uses `getUserMedia` with AGC, echo cancellation and noise suppression turned off, feeding an 8192-point AnalyserNode for the RTA/waterfall and an AudioWorklet for SPL (`js/spl-worklet.js`). The worklet meters every sample on the audio thread: IEC 61672 A and C weighting filters (biquads), Z unweighted, then Fast (125 ms) and Slow (1 s) exponential time weighting, Max/Min and Leq energy, reported to the page about every 20 ms. Readings therefore do not depend on the screen's frame rate. Where AudioWorklet is unavailable the app falls back to weighting a 2048-point AnalyserNode once per frame.
@@ -93,16 +93,35 @@ node tools/verify.js             # headless test of every screen and control, wr
 
 ## Free and Pro
 
-Free: RTA (1/1 and 1/3 octave), SPL meter, calibration. **Pro**, a one-time $1.99 purchase: signal generator (sine oscillator 20 Hz to 20 kHz, pink and white noise, sweep), waterfall, 1/6 and 1/12-octave analysis, and GEQ Assist.
+Pro is one in-app purchase: `com.balancedigitalllc.pocketrta.pro`, a StoreKit 2 non-consumable, one time, no subscription. The price on the paywall always comes from the App Store (`Product.displayPrice`), never from the app.
+
+| | Free | Pro |
+|---|---|---|
+| RTA views | 1/3 octave | adds 1/1, 1/6, 1/12, 1/24 octave and FFT |
+| Averaging | Fast, Slow | adds Infinite |
+| Weighting, Curve overlay, Auto scale, readouts | ✓ | ✓ |
+| Peak hold (caps and Reset peaks) | | ✓ |
+| Freeze, Compare (reference overlay) | | ✓ |
+| Export (picture of the analyzer and CSV of the bands, iOS share sheet) | | ✓ |
+| Ring-out tips (GEQ view, 28/31-band setting) | locked entry that says how many ringing bands were found | ✓ which fader to pull, and how far |
+| SPL meter (Z/A/C, Fast/Slow, Leq, Max, integration) | ✓ | ✓ |
+| Waterfall | | ✓ |
+| Generator | pink and white noise, level, output spectrum | adds sine 20 Hz – 20 kHz (including 1 kHz) and sweeps |
+| Calibration, input device, settings | ✓ | ✓ |
+
+How it works (`js/app.js`, "Free vs Pro"): `isPro()` is the one place that reads the entitlement. It is the App Store's answer, cached in settings so it holds after a relaunch and offline, checked again at every launch, and updated at once when a purchase or refund arrives from outside the app (`Transaction.updates`). Every Pro control carries `data-pro="<feature>"`: it stays visible with a lock badge, and one capture-phase listener turns a tap (or a keyboard shortcut) into the paywall for that feature. After a purchase the tapped control takes effect. `enforceFree()` returns the app to the free state whenever Pro is not owned (at launch, after a refund), so a saved setting or a URL parameter can't open a Pro feature.
 
 The paywall only applies where purchases exist, so the browser build stays fully unlocked. The native app defines `window.PocketRTANative` before `js/app.js` loads:
 
 ```js
 window.PocketRTANative = {
-  price: '$1.99',                 // optional, the store's localized price string
-  isPro:      async () => bool,   // checked at every launch; a refund locks Pro again
-  buyPro:     async () => bool,   // true once the purchase has completed
-  restorePro: async () => bool,   // true if a previous purchase was found
+  price: '$1.99',                    // the store's localized price, once loaded
+  getPrice:  async () => price,      // asks the store again (the paywall calls it when no price is known)
+  isPro:      async () => bool,      // checked at every launch; a refund locks Pro again
+  buyPro:     async () => ({ pro, status }),   // status: purchased, cancelled, pending, unverified, failed; throws if the store fails
+  restorePro: async () => bool,      // true if a previous purchase was found
+  onEntitlement: cb => {},           // cb(pro) when a purchase or refund happens outside the app
+  shareFiles: async files => bool,   // the iOS share sheet (Export)
 };
 ```
 
@@ -125,6 +144,6 @@ CI runs the tests on every pull request and on `main`. There is no web deploymen
 The app ships as an iOS app built with Capacitor (`capacitor.config.json`, `ios/`). The web files are packed into the app by `npm run build:web` (copies only what the app loads into `www/`) and `npx cap sync ios`.
 
 - **Bundle ID:** `com.balancedigitalllc.pocketrta`. iPhone only, portrait, dark.
-- **Native pieces** (`ios/App/App/`): `ProPlugin.swift` (the one-time Pro purchase, StoreKit 2; product ID `com.balancedigitalllc.pocketrta.pro`, a non-consumable to create in App Store Connect), `AudioSessionPlugin.swift` (measurement mode and loudspeaker output while the microphone is on), `MainViewController.swift` (registers them). `js/native-bridge.js` exposes them to the web app as `window.PocketRTANative`.
+- **Native pieces** (`ios/App/App/`): `ProPlugin.swift` (the one-time Pro purchase, StoreKit 2; product ID `com.balancedigitalllc.pocketrta.pro`, a non-consumable to create in App Store Connect), `AudioSessionPlugin.swift` (measurement mode and loudspeaker output while the microphone is on), `SharePlugin.swift` (the iOS share sheet for Export), `MainViewController.swift` (registers them; `SceneDelegate.swift` must launch it). `js/native-bridge.js` exposes them to the web app as `window.PocketRTANative`.
 - **CI** (`.github/workflows/ios.yml`) compiles the app for the simulator on every change, unsigned. It proves the project builds, not that purchases or audio work: that needs a real iPhone and an Apple Developer account.
 - **Build on a Mac:** `npm ci && npm run build:web && npx cap sync ios`, open `ios/App/App.xcodeproj`, pick your team under Signing & Capabilities, and run.

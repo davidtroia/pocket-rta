@@ -46,7 +46,11 @@
     }
     return out;
   }
-  const BANDS = { 1: buildBands(1), 3: buildBands(3), 6: buildBands(6), 12: buildBands(12) };
+  // 1/24 octave: the analyzer's own fine bands, which are exact 1/24-octave bands centred half a step (1/48 octave) from
+  // the ISO midbands. Using them directly keeps a pure tone in one band; re-gridding would smear it across two.
+  const fineBands = () => Array.from({ length: NF }, (_, i) => ({ i0: i, i1: i + 1, fc: fC[i], nominal: fC[i], lo: fLo[i], hi: fHi[i] }));
+  const BANDS = { 1: buildBands(1), 3: buildBands(3), 6: buildBands(6), 12: buildBands(12), 24: fineBands() };
+  const FFTV = 99;   // S.res value for the FFT view: drawn from the analyser's own bins; readouts use 1/24-octave bands
 
   function fmtHz(f, nominal) {
     if (nominal && f >= 1000) return (f / 1000).toString().replace(/\.0$/, '') + 'k';
@@ -126,6 +130,24 @@
     if (want > AUTO.top) { AUTO.top = want; AUTO.low = 0; }                        // louder: open up at once
     else if (want < AUTO.top - 10) { if ((AUTO.low += dt) > 4) { AUTO.top -= 10; AUTO.low = 0; } }   // quieter: step down slowly
     else AUTO.low = 0;
+  }
+  // FFT view (Pro): every analyser bin, power-averaged with the same time weighting and frequency weighting as the bars
+  const FFT = { p: null, n: 0, t: 0, init: false, w: null, key: '', df: 0 };
+  function fftStep(map, dt, gain) {
+    const nb = map.nb, db = map.db, sr = A.ctx ? A.ctx.sampleRate : 48000;
+    if (!FFT.p || FFT.n !== nb) { FFT.p = new Float64Array(nb); FFT.n = nb; FFT.init = false; }
+    const key = S.weight + ':' + sr + ':' + nb;
+    if (FFT.key !== key) {
+      FFT.df = sr / (2 * nb); FFT.w = new Float64Array(nb);
+      for (let k = 1; k < nb; k++) FFT.w[k] = dbToP(weightDb(S.weight, k * FFT.df));
+      FFT.key = key; FFT.init = false;
+    }
+    const inf = S.avg === 'inf', a = inf ? dt / Math.max(dt, (FFT.t += dt)) : 1 - Math.exp(-dt / TAU[S.avg]);
+    for (let k = 1; k < nb; k++) {
+      const v = db[k], pw = v > -200 ? Math.exp(v * LN10_10) * WIN_K * gain * FFT.w[k] : 0;
+      FFT.p[k] = FFT.init ? FFT.p[k] + (pw - FFT.p[k]) * a : pw;
+    }
+    FFT.init = true;
   }
   function analyserToFine(an, map, out, gain) {
     an.getFloatFrequencyData(map.db);
@@ -401,6 +423,7 @@
     if (instant) A.genGain.gain.setValueAtTime(g, t); else A.genGain.gain.setTargetAtTime(g, t, 0.02);
   }
   function genStart() {
+    if (!isPro() && !FREE.gen.includes(S.genType)) { S.genType = 'pink'; save(); syncSegs(); }   // free signals only without Pro
     const ctx = ensureCtx(); if (!ctx) return;
     A.genPlaying = true; buildGenSource(); applyGenLevel(); uiGen();
     setTimeout(() => probeAnalyser(ctx, 8192), 300);
@@ -461,7 +484,7 @@
 
   // ---------------- measurement state ----------------
   const RAW = new Float64Array(NF);
-  const R = { avg: new Float64Array(NF), sum: new Float64Array(NF), sumT: 0, init: false, disp: new Float64Array(130), peak: new Float64Array(130).fill(-300), frozen: false,
+  const R = { avg: new Float64Array(NF), sum: new Float64Array(NF), sumT: 0, init: false, disp: new Float64Array(260), peak: new Float64Array(260).fill(-300), frozen: false, ref: null,
     spec: new Float64Array(NF), rowAcc: new Float64Array(NF), rowT: 0, specPaused: false };
   const TAU = { fast: 0.125, slow: 1.0 };
   const W3 = ['Z', 'A', 'C'], T2 = ['fast', 'slow'];
@@ -469,7 +492,7 @@
   for (const w of W3) for (const t of T2) { L.hist[w + t] = new Float32Array(L.histN); }
   const CAL = { on: false, t: 0, acc: 0, dur: 3 };
 
-  function resetRTA() { R.init = false; R.sumT = 0; R.sum.fill(0); R.peak.fill(-300); G.init = false; G.run.fill(0); G.list = []; }
+  function resetRTA() { R.init = false; R.sumT = 0; R.sum.fill(0); R.peak.fill(-300); G.init = false; G.run.fill(0); G.list = []; FFT.init = false; FFT.t = 0; }
 
   // ---------------- GEQ Assist: band set of the console's graphic EQ + ring-out detection ----------------
   // res 0 = GEQ view: the 1/3-octave bars restricted to the bands your console's graphic EQ has. The ring-out helper looks for a
@@ -477,12 +500,12 @@
   const GEQ_RANGE = { 28: [31.5, 16000], 31: [20, 20000] };   // nominal centres, 1/3 octave
   const GEQ_PROM = 10, GEQ_HOLD = 1.0, GEQ_FLOOR = 35, GEQ_NB = 10;   // dB above neighbours, seconds, dB SPL, fine bands each side (about 5/12 octave)
   const G = { pw: new Float64Array(NF), db: new Float64Array(NF), dd: new Float64Array(NF), run: new Float64Array(NF), prom: new Float64Array(NF), init: false, acc: 0, list: [], cache: {} };
-  const resEff = () => (S.res === 0 ? 3 : S.res);
+  const resEff = () => (S.res === 0 ? 3 : S.res === FFTV ? 24 : S.res);
   function geqBands() {
     const k = S.geqSet === 31 ? 31 : 28;
     return G.cache[k] || (G.cache[k] = BANDS[3].filter(b => b.nominal >= GEQ_RANGE[k][0] && b.nominal <= GEQ_RANGE[k][1]));
   }
-  const curBands = () => (S.res === 0 ? geqBands() : BANDS[S.res]);
+  const curBands = () => (S.res === 0 ? geqBands() : BANDS[resEff()]);
   const tmpN = new Float64Array(2 * (GEQ_NB + 16) + 1);
   function geqStep(dt, cal) {
     const a = 1 - Math.exp(-dt / 0.2);
@@ -523,7 +546,7 @@
     }
     G.list = [...byBand.values()].slice(0, 3);   // loudest first
   }
-  function resetPeaks() { R.peak.fill(-300); if (S.avg === 'inf') { R.sum.fill(0); R.sumT = 0; } }
+  function resetPeaks() { R.peak.fill(-300); if (S.avg === 'inf') { R.sum.fill(0); R.sumT = 0; FFT.init = false; FFT.t = 0; } }
   function resetSPL() { L.init = false; L.T = 0; for (const w of W3) L.E[w] = 0; L.histI = 0; L.histCount = 0; L.histAcc = 0; }
   function resetAll() { resetRTA(); resetSPL(); AUTO.top = 60; AUTO.low = 0; }   // the auto scale fits the fresh readings at once
 
@@ -556,9 +579,11 @@
     const worklet = A.src === 'mic' && A.splNode;   // SPL, Leq and calibration are then fed by splReport()
     if (worklet && A.anMain) {
       analyserToFine(A.anMain, A.mapMain, RAW, probeGain(8192));
+      if (S.res === FFTV && !R.frozen) fftStep(A.mapMain, dt, probeGain(8192));
       L.inPeak = Math.max(20 * Math.log10(A.splPk + 1e-9), L.inPeak - 30 * dt); A.splPk = 0;
     } else if (A.src === 'mic' && A.anMain) {
       analyserToFine(A.anMain, A.mapMain, RAW, probeGain(8192));
+      if (S.res === FFTV && !R.frozen) fftStep(A.mapMain, dt, probeGain(8192));
       A.anSpl.getFloatFrequencyData(A.splBuf);
       let z = 0, a = 0, c = 0; const b = A.splBuf, wz = A.splW.Z, wa = A.splW.A, wc = A.splW.C;
       for (let k = 1; k < b.length; k++) { const v = b[k]; if (v < -200) continue; const p = Math.exp(v * LN10_10); z += p * wz[k]; a += p * wa[k]; c += p * wc[k]; }
@@ -573,7 +598,7 @@
     }
     if (CAL.on && !worklet) { CAL.acc += pZ * dt; CAL.t += dt; if (CAL.t >= CAL.dur) finishCal(); }
 
-    if (S.res === 0 && !R.frozen) geqStep(dt, cal);
+    if ((S.res === 0 || (GATED && !isPro())) && !R.frozen) geqStep(dt, cal);
     // ---- RTA averaging (power domain, selected weighting) ----
     const wt = WFINE[S.weight];
     if (!R.frozen) {
@@ -690,25 +715,33 @@
       cv._grad = gr; cv._gradKey = H + ':' + top;
     }
     const bands = curBands(), gap = S.res >= 12 ? 1 : S.res >= 6 ? 1.5 : 2, dpr = DPR(), sn = v => Math.round(v * dpr) / dpr;   // snap to device pixels so edges stay crisp
+    const fftView = S.res === FFTV;
+    if (fftView) drawFFT(g, x, y, Lm, Tm, pw, ph, bot, cv._grad);
     g.fillStyle = cv._grad;
-    for (let b = 0; b < bands.length; b++) {
+    if (!fftView) for (let b = 0; b < bands.length; b++) {
       const lv = R.disp[b]; if (lv <= bot) continue;
       const x0 = sn(x(bands[b].lo) + gap / 2), x1 = sn(x(bands[b].hi) - gap / 2), yy = sn(y(lv));
       g.fillRect(x0, yy, x1 - x0, Tm + ph - yy);
     }
     g.fillStyle = 'rgba(220,244,255,.75)';
-    for (let b = 0; b < bands.length; b++) { const lv = R.disp[b]; if (lv <= bot) continue; const x0 = sn(x(bands[b].lo) + gap / 2), x1 = sn(x(bands[b].hi) - gap / 2); g.fillRect(x0, sn(y(lv)), x1 - x0, 1 / dpr); }
-    // peak hold: one device-pixel-thin cap
+    if (!fftView) for (let b = 0; b < bands.length; b++) { const lv = R.disp[b]; if (lv <= bot) continue; const x0 = sn(x(bands[b].lo) + gap / 2), x1 = sn(x(bands[b].hi) - gap / 2); g.fillRect(x0, sn(y(lv)), x1 - x0, 1 / dpr); }
+    // peak hold (Pro): one device-pixel-thin cap
     g.fillStyle = C.ink;
-    for (let b = 0; b < bands.length; b++) { const pk = R.peak[b]; if (pk <= bot) continue; const x0 = sn(x(bands[b].lo) + gap / 2), x1 = sn(x(bands[b].hi) - gap / 2); g.fillRect(x0, sn(y(pk)) - 1, x1 - x0, 2 / dpr * 1.5); }
+    if (isPro() && !fftView) for (let b = 0; b < bands.length; b++) { const pk = R.peak[b]; if (pk <= bot) continue; const x0 = sn(x(bands[b].lo) + gap / 2), x1 = sn(x(bands[b].hi) - gap / 2); g.fillRect(x0, sn(y(pk)) - 1, x1 - x0, 2 / dpr * 1.5); }
     // GEQ Assist: suggested fader cut above the offending band
     if (S.res === 0) for (const s of G.list) {
       const b = bands[s.bi]; if (!b) continue;
       const cx = (x(b.lo) + x(b.hi)) / 2, yy = Math.max(y(Math.max(R.disp[s.bi], R.peak[s.bi])) - 6, Tm + 12);
       g.fillStyle = C.red; g.font = `600 11px ${MONO}`; g.textAlign = 'center'; g.textBaseline = 'bottom'; g.fillText('−' + s.cut, cx, yy);
     }
+    // Compare (Pro): the stored reference, as a dashed amber line through the band centres
+    if (R.ref && isPro()) {
+      const cal = dbToP(S.calOffset); g.beginPath(); let st = false;
+      for (const b of bands) { let sm = 0; for (let i = b.i0; i < b.i1; i++) sm += R.ref[i]; const xx = x(b.fc), yy = y(Math.max(pToDb(sm * cal), bot - 5)); if (!st) { g.moveTo(xx, yy); st = true; } else g.lineTo(xx, yy); }
+      g.setLineDash([5, 4]); g.strokeStyle = C.amber; g.lineWidth = 1.6; g.stroke(); g.setLineDash([]);
+    }
     // smoothed curve: fractional-octave smoothing of the fine data, scaled to the displayed bandwidth
-    if (S.showLine) {
+    if (S.showLine && !fftView) {
       const per = 24 / resEff(), half = Math.max(2, per / 2), cal = dbToP(S.calOffset);
       g.beginPath();
       let started = false, px = 0, py = 0;
@@ -737,7 +770,36 @@
       g.fillStyle = C.ink; g.textAlign = 'left'; g.textBaseline = 'middle'; g.fillText(txt, bx + 8, Tm + 17);
     }
     if (R.frozen) badge(g, Lm + pw - 8, Tm + 8, 'FROZEN', C.tealHi);
+    if (R.ref && isPro()) badge(g, Lm + pw - (R.frozen ? 92 : 8), Tm + 8, 'REF', C.amber);
     g.restore();
+  }
+  // FFT view (Pro): every analyser bin as a filled line, at most one point per device pixel (the loudest bin there)
+  const fftCol = new Float64Array(4096);
+  function drawFFT(g, x, y, Lm, Tm, pw, ph, bot, grad) {
+    const cal = dbToP(S.calOffset), dpr = DPR(), cols = Math.min(fftCol.length, Math.ceil(pw * dpr));
+    fftCol.fill(-300, 0, cols);
+    if (FFT.init && A.src === 'mic') {
+      for (let k = 1; k < FFT.n; k++) {
+        const f = k * FFT.df; if (f < F_MIN || f > F_MAX) continue;
+        const c = Math.floor((x(f) - Lm) * dpr); if (c < 0 || c >= cols) continue;
+        const v = pToDb(FFT.p[k] * cal); if (v > fftCol[c]) fftCol[c] = v;
+      }
+    } else {   // simulated signal: no analyser bins, so use the 1/24-octave data
+      for (let i = 0; i < NF; i++) { const c = Math.floor((x(fC[i]) - Lm) * dpr); if (c >= 0 && c < cols) fftCol[c] = Math.max(fftCol[c], pToDb(R.avg[i] * dbToP(S.calOffset))); }
+    }
+    g.beginPath(); let started = false, lastX = Lm, lastV = bot;
+    for (let c = 0; c < cols; c++) {
+      if (fftCol[c] < -200) continue;
+      const xx = Lm + c / dpr, yy = y(Math.max(fftCol[c], bot - 2));
+      if (!started) { g.moveTo(xx, Tm + ph); g.lineTo(xx, yy); started = true; } else g.lineTo(xx, yy);
+      lastX = xx; lastV = yy;
+    }
+    if (!started) return;
+    g.lineTo(lastX, Tm + ph); g.closePath();
+    g.globalAlpha = 0.55; g.fillStyle = grad; g.fill(); g.globalAlpha = 1;
+    g.beginPath(); started = false;
+    for (let c = 0; c < cols; c++) { if (fftCol[c] < -200) continue; const xx = Lm + c / dpr, yy = y(Math.max(fftCol[c], bot - 2)); if (!started) { g.moveTo(xx, yy); started = true; } else g.lineTo(xx, yy); }
+    g.lineJoin = 'round'; g.strokeStyle = 'rgba(234,248,255,.95)'; g.lineWidth = 1.2; g.stroke();
   }
   function roundRect(g, x, y, w, h, r) { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); }
   function badge(g, xr, yt, txt, col) {
@@ -857,7 +919,7 @@
   // ---------------- UI ----------------
   let screen = Q.get('screen') || 'rta';
   function show(name) {
-    if (!isPro() && PRO_TABS.includes(name)) { openPro(() => show(name)); return; }
+    if (!isPro() && name === 'spectro') { openPro('spectro', () => show(name)); return; }
     if (!$(`.screen[data-screen="${name}"]`)) name = 'rta';
     screen = name;
     $$('.screen').forEach(s => s.classList.toggle('active', s.dataset.screen === name));
@@ -869,7 +931,6 @@
     seg.addEventListener('click', e => {
       const b = e.target.closest('button'); if (!b) return;
       const raw = b.dataset.v, v = typeof DEFAULTS[key] === 'number' ? Number(raw) : raw;
-      if (key === 'res' && !isPro() && PRO_RES.includes(v)) { openPro(() => { S.res = v; save(); syncSegs(); onSetting('res', true); }); return; }
       const changed = S[key] !== v; S[key] = v; save(); syncSegs();
       onSetting(key, changed);
     });
@@ -893,37 +954,139 @@
   // Free: RTA (1/1 and 1/3 octave), SPL meter, calibration. Pro (one-time purchase): signal generator, waterfall, 1/6 and 1/12 octave.
   // Locking applies only where purchases exist: inside the native app (which defines window.PocketRTANative before this script
   // loads) or when forced with ?gate=1. A browser build cannot enforce a paywall, so it stays fully unlocked.
-  // Native bridge: { buyPro(): Promise<boolean>, restorePro(): Promise<boolean>, isPro(): Promise<boolean>, price?: string }
+  // ---------------- Free vs Pro ----------------
+  // The one place that decides what is unlocked. isPro() reads the entitlement: the App Store's answer through the native
+  // bridge, cached in settings so it holds after a relaunch and offline, and corrected by the store at every launch and
+  // whenever a purchase or refund arrives. A browser cannot take payments, so the web build is not gated.
+  // Every control that needs Pro carries data-pro="<feature>": it keeps its place with a lock badge, and a tap opens the
+  // paywall for that feature (one capture-phase listener, so no control can slip past). enforceFree() puts the app back
+  // into the free state whenever Pro is not owned.
+  // Native bridge: { isPro(), buyPro() -> {pro, status}, restorePro(), getPrice(), price, onEntitlement(cb) }
   const NATIVE = window.PocketRTANative || null;
   const GATED = !!NATIVE || Q.get('gate') === '1';
-  const PRO_TABS = ['spectro', 'gen'], PRO_RES = [0, 6, 12];   // res 0 is GEQ Assist
   const isPro = () => !GATED || S.pro === true;
-  let proAfter = null;
+  const FREE = { res: [3], avg: ['fast', 'slow'], gen: ['pink', 'white'] };
+  const PRO_FEATURES = {
+    pro: ['Pocket RTA Pro', 'Every view, tool and signal in Pocket RTA. One purchase, no subscription.'],
+    res1: ['Octave view', 'Pro adds the octave view for a quick read of overall tonal balance, plus 1/6, 1/12, 1/24-octave and FFT views.'],
+    res6: ['1/6-octave view', 'Pro adds 1/6, 1/12 and 1/24-octave views that show the narrow peaks and dips 1/3 octave smooths over.'],
+    res12: ['1/12-octave view', 'Pro adds 1/6, 1/12 and 1/24-octave views that show the narrow peaks and dips 1/3 octave smooths over.'],
+    res24: ['1/24-octave view', 'Pro adds 1/6, 1/12 and 1/24-octave views that show the narrow peaks and dips 1/3 octave smooths over.'],
+    fft: ['FFT view', 'Pro shows every analyzer bin as one continuous line, to pin down a single frequency.'],
+    geq: ['Ring-out tips', 'Pro finds ringing frequencies as you bring the system up and tells you which graphic EQ fader to pull, and by how much.'],
+    avgInf: ['Infinite averaging', 'Pro averages for as long as you like, for a steady reading of a room or a whole song.'],
+    freeze: ['Freeze', 'Pro freezes the analyzer so you can study a moment, or keep it on screen while you make a change.'],
+    compare: ['Compare', 'Pro stores a reference trace and lays it over the live one, so you can see exactly what an EQ or speaker move changed.'],
+    peaks: ['Peak hold', 'Pro holds the highest level reached in every band, so short peaks don’t slip past.'],
+    export: ['Export', 'Pro saves the analyzer as a picture and the band levels as a spreadsheet file you can share.'],
+    spectro: ['Waterfall', 'Pro shows how the spectrum changes over time, so ringing and room modes stand out as lines.'],
+    sine: ['Sine tones', 'Pro adds sine tones from 20 Hz to 20 kHz, including 1 kHz for checking levels and gain staging.'],
+    sweep: ['Sweeps', 'Pro adds sweeps for finding resonances, rattles and crossover problems by ear and on the analyzer.'],
+  };
+  let proAfter = null, proFeature = 'pro', proBusy = false;
+  const priceNow = () => (NATIVE && NATIVE.price) || null;   // only ever the App Store's own localized price
   function uiPro() {
-    const pro = isPro(), price = (NATIVE && NATIVE.price) || '$1.99';
-    $$('.tabbar button').forEach(b => b.classList.toggle('pro-lock', !pro && PRO_TABS.includes(b.dataset.tab)));
-    $$('[data-key=res] button').forEach(b => b.classList.toggle('pro-lock', !pro && PRO_RES.includes(Number(b.dataset.v))));
+    const pro = isPro(), price = priceNow();
+    $$('[data-pro]').forEach(el => el.classList.toggle('pro-lock', !pro));
+    $('#geqLock').hidden = pro;
     $('#proGroup').hidden = !GATED; $('#proStatus').textContent = pro ? 'Pro unlocked' : 'Free';
-    $('#proBuyBtn').hidden = pro; $('#proBuyBtn').textContent = 'Unlock Pro · ' + price; $('#proPrice').textContent = price;
+    $('#proBuyBtn').hidden = pro; $('#proBuyBtn').textContent = price ? 'Unlock Pro · ' + price : 'Unlock Pro';
+    $('#proPrice').textContent = price || (NATIVE ? 'price from the App Store' : '—');
+    $('#proSheetBuy').textContent = proBusy ? 'Buying…' : price ? 'Buy · ' + price : 'Buy';
+    $('#proSheetBuy').disabled = $('#proSheetRestore').disabled = proBusy;
+    uiTease();
   }
-  function setPro(v) {
-    S.pro = !!v; save();
-    if (!isPro()) {   // e.g. the store reports a refund while a Pro setting or screen is active
-      if (PRO_RES.includes(S.res)) { S.res = 3; save(); syncSegs(); onSetting('res', true); }
-      if (PRO_TABS.includes(screen)) { if (A.genPlaying) genStop(); show('rta'); }
-    }
-    uiPro();
+  // Free: the ring-out detector runs, and the locked entry says how many ringing bands it found; which faders is Pro.
+  let teaseN = -1;
+  function uiTease() {
+    const n = isPro() ? 0 : G.list.length; if (n === teaseN) return; teaseN = n;
+    $('#geqTease').textContent = n ? `${n} ringing band${n > 1 ? 's' : ''} found. Unlock to see the fader${n > 1 ? 's' : ''}.` : 'Find feedback and the fader to pull.';
+    $('#geqLock').classList.toggle('ringing', n > 0);
   }
-  function openPro(after) { uiPro(); proAfter = after || null; $('#proSheet').hidden = false; $('#proSheetBuy').focus(); }
+  // Put the app back into the free state: free views, averaging and signals only, nothing frozen, no reference.
+  function enforceFree() {
+    if (isPro()) return;
+    let changed = false;
+    if (!FREE.res.includes(S.res)) { S.res = 3; changed = true; }
+    if (!FREE.avg.includes(S.avg)) { S.avg = 'fast'; changed = true; onSetting('avg', true); }
+    if (!FREE.gen.includes(S.genType)) { if (A.genPlaying) genStop(); S.genType = 'pink'; changed = true; }
+    if (R.frozen) setFrozen(false);
+    if (R.ref) setRef(false);
+    if (changed) { save(); syncSegs(); onSetting('res', true); uiGen(); }
+    if (screen === 'spectro') show('rta');
+  }
+  function setPro(v) { S.pro = !!v; save(); enforceFree(); uiPro(); }
+  function proMsg(t) { if (!$('#proSheet').hidden) $('#proMsg').textContent = t; else toast(t); }
+  function openPro(feature, after) {
+    proFeature = PRO_FEATURES[feature] ? feature : 'pro'; proAfter = after || null;
+    const [name, line] = PRO_FEATURES[proFeature];
+    $('#proTitle').textContent = name; $('#proLine').textContent = line; $('#proMsg').textContent = '';
+    uiPro(); $('#proSheet').hidden = false; $('#proSheetBuy').focus();
+    if (NATIVE && NATIVE.getPrice && !priceNow()) NATIVE.getPrice().then(() => uiPro(), () => {});
+  }
   function closePro() { $('#proSheet').hidden = true; proAfter = null; }
   function proUnlocked() { const after = proAfter; setPro(true); closePro(); toast('Pro unlocked. Thank you!'); if (after) after(); }
   async function buyPro() {
-    if (!NATIVE || !NATIVE.buyPro) { toast('Purchases are available in the iOS app.'); return; }
-    try { if (await NATIVE.buyPro()) proUnlocked(); } catch (e) { toast('The purchase did not complete.'); }
+    if (!NATIVE || !NATIVE.buyPro) { proMsg('Purchases are available in the iPhone app.'); return; }
+    if (proBusy) return;
+    proBusy = true; uiPro(); $('#proMsg').textContent = '';
+    try {
+      const r = await NATIVE.buyPro();
+      const st = r && typeof r === 'object' ? r : { pro: !!r, status: r ? 'purchased' : 'cancelled' };
+      proBusy = false;
+      if (st.pro) { proUnlocked(); return; }
+      proMsg(st.status === 'pending' ? 'Waiting for approval. Pro unlocks as soon as the purchase is approved.'
+        : st.status === 'cancelled' ? 'Purchase cancelled. You weren’t charged.'
+        : 'The purchase didn’t complete. You weren’t charged.');
+    } catch (e) { proBusy = false; proMsg('The purchase didn’t go through, and you weren’t charged. Check your connection and try again.'); }
+    finally { proBusy = false; uiPro(); }
   }
   async function restorePro() {
-    if (!NATIVE || !NATIVE.restorePro) { toast('Purchases are available in the iOS app.'); return; }
-    try { if (await NATIVE.restorePro()) proUnlocked(); else toast('No previous purchase was found for this Apple ID.'); } catch (e) { toast('Could not reach the App Store. Try again.'); }
+    if (!NATIVE || !NATIVE.restorePro) { proMsg('Purchases are available in the iPhone app.'); return; }
+    if (proBusy) return;
+    proBusy = true; uiPro();
+    try {
+      const owned = await NATIVE.restorePro(); proBusy = false;
+      if (owned) proUnlocked(); else proMsg('No previous purchase was found for this Apple Account.');
+    } catch (e) { proBusy = false; proMsg('Couldn’t reach the App Store. Check your connection and try again.'); }
+    finally { proBusy = false; uiPro(); }
+  }
+  // Freeze, Compare and Export (Pro)
+  function setFrozen(on) { R.frozen = on; $('#freezeBtn').classList.toggle('on', on); $('#freezeBtn span').textContent = on ? 'Frozen' : 'Freeze'; }
+  function setRef(on) {
+    R.ref = on ? Float64Array.from(R.avg) : null;
+    const b = $('#compareBtn'); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); $('#compareBtn span').textContent = on ? 'Clear ref' : 'Compare';
+    if (on) toast('Reference stored. Make your change and compare.');
+  }
+  const RES_NAME = { 0: 'GEQ (1/3 octave)', 1: '1/1 octave', 3: '1/3 octave', 6: '1/6 octave', 12: '1/12 octave', 24: '1/24 octave', 99: 'FFT (1/24-octave bands)' };
+  async function exportRTA() {
+    const bands = curBands(), cal = dbToP(S.calOffset), now = new Date(), r1 = v => (v < -200 ? '' : v.toFixed(1));
+    const head = [['Pocket RTA export'], ['Date', now.toISOString()], ['Resolution', RES_NAME[S.res]], ['Weighting', 'dB(' + S.weight + ')'],
+      ['Averaging', { fast: 'Fast', slow: 'Slow', inf: 'Infinite' }[S.avg]], ['Calibration offset (dB)', S.calOffset.toFixed(1)],
+      ['Source', A.src === 'mic' ? (A.deviceLabel || 'Microphone') : 'Simulated signal'], [],
+      ['Band centre (Hz)', 'Level (dB)', 'Peak (dB)'].concat(R.ref ? ['Reference (dB)'] : [])];
+    const rows = bands.map((b, i) => {
+      const row = [(S.res <= 3 ? b.nominal : b.fc).toFixed(1), r1(R.disp[i]), r1(R.peak[i])];
+      if (R.ref) { let sm = 0; for (let k = b.i0; k < b.i1; k++) sm += R.ref[k]; row.push(r1(pToDb(sm * cal))); }
+      return row;
+    });
+    const csv = head.concat(rows).map(r => r.join(',')).join('\n') + '\n';
+    // the graph as a picture, on the app's own background, with a caption line
+    const cv = $('#rtaCanvas'), dpr = DPR(), cap = Math.round(30 * dpr), oc = document.createElement('canvas');
+    oc.width = cv.width; oc.height = cv.height + cap;
+    const g = oc.getContext('2d'); g.fillStyle = '#000'; g.fillRect(0, 0, oc.width, oc.height); g.drawImage(cv, 0, 0);
+    g.fillStyle = '#8E8E93'; g.font = `500 ${Math.round(11 * dpr)}px ${MONO}`; g.textBaseline = 'middle';
+    g.fillText(`Pocket RTA · ${RES_NAME[S.res]} · dB(${S.weight}) · ${now.toLocaleString()}`, Math.round(12 * dpr), cv.height + cap / 2);
+    const png = await new Promise(res => oc.toBlob(res, 'image/png'));
+    const stamp = now.toISOString().slice(0, 16).replace(/[:T]/g, '-');
+    const files = [new File([csv], `Pocket RTA ${stamp}.csv`, { type: 'text/csv' }), new File([png], `Pocket RTA ${stamp}.png`, { type: 'image/png' })];
+    A.lastExport = files;
+    try {
+      if (NATIVE && NATIVE.shareFiles) { await NATIVE.shareFiles(files); return; }   // the iPhone share sheet
+      if (navigator.canShare && navigator.canShare({ files })) { await navigator.share({ files, title: 'Pocket RTA' }); return; }
+    } catch (e) { if (e && e.name === 'AbortError') return; }
+    for (const f of files) { const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
+    toast('Exported a picture and a CSV file.');
   }
 
   let toastT = 0;
@@ -1027,7 +1190,7 @@
       const bands = curBands(); let bi = 0; for (let b = 1; b < bands.length; b++) if (R.disp[b] > R.disp[bi]) bi = b;
       $('#rtaPeakF').textContent = fmtHzU(S.res <= 3 ? bands[bi].nominal : bands[bi].fc);
       $('#rtaPeakL').textContent = f1(R.disp[bi]) + ' dB';
-      renderGeq();
+      renderGeq(); uiTease();
       $('#rtaAvgK').textContent = S.avg === 'inf' ? 'Inf' : S.avg === 'fast' ? 'Fast' : 'Slow';
       $('#rtaAvgT').textContent = S.avg === 'inf' ? fmtDur(R.sumT) : S.avg === 'fast' ? 'τ 125 ms' : 'τ 1 s';
     } else if (screen === 'spl') {
@@ -1101,7 +1264,17 @@
     $('#gateBtn').addEventListener('click', gateAction);
     $('#micGate').addEventListener('click', e => { if (e.target.id === 'micGate' && A.gate === 'tap') gateAction(); });
     $('#gateAlt').addEventListener('click', () => { pauseListening(); setSource('sim'); });
-    $('#freezeBtn').addEventListener('click', () => { R.frozen = !R.frozen; $('#freezeBtn').classList.toggle('on', R.frozen); $('#freezeBtn span').textContent = R.frozen ? 'Frozen' : 'Freeze'; });
+    $('#freezeBtn').addEventListener('click', () => setFrozen(!R.frozen));
+    $('#compareBtn').addEventListener('click', () => setRef(!R.ref));
+    $('#exportBtn').addEventListener('click', () => exportRTA().catch(() => toast('The export didn’t complete.')));
+    $('#geqLock').addEventListener('click', () => { S.res = 0; save(); syncSegs(); onSetting('res', true); });   // reached only with Pro (the lock intercepts otherwise)
+    // Every Pro control: while Pro is not owned, a tap (or Enter / Space) opens the paywall for that feature instead.
+    document.addEventListener('click', e => {
+      const el = e.target && e.target.closest ? e.target.closest('[data-pro]') : null;
+      if (!el || isPro()) return;
+      e.preventDefault(); e.stopImmediatePropagation();
+      openPro(el.dataset.pro, () => el.click());
+    }, true);
     $('#peakResetBtn').addEventListener('click', resetPeaks);
     const lineBtn = $('#lineBtn'); lineBtn.setAttribute('aria-pressed', String(S.showLine));
     lineBtn.addEventListener('click', () => { S.showLine = !S.showLine; save(); lineBtn.setAttribute('aria-pressed', String(S.showLine)); });
@@ -1126,7 +1299,7 @@
       const tabs = ['rta', 'spl', 'spectro', 'gen', 'settings'];
       if (e.key >= '1' && e.key <= '5') show(tabs[Number(e.key) - 1]);
       else if (e.key === 'f' || e.key === 'F') $('#freezeBtn').click();
-      else if (e.key === 'r' || e.key === 'R') resetPeaks();
+      else if (e.key === 'r' || e.key === 'R') $('#peakResetBtn').click();
       else if (e.key === 'm' || e.key === 'M') $('#srcChip').click();
     });
     // Leaving and coming back. iOS hands the web view a dead capture stream after another app has had the screen or the
@@ -1146,17 +1319,23 @@
 
     // screenshot / demo parameters
     for (const k of Object.keys(DEFAULTS)) if (Q.has(k) && k !== 'calDate' && k !== 'deviceId' && k !== 'pro') { const v = Q.get(k); S[k] = typeof DEFAULTS[k] === 'number' ? Number(v) : typeof DEFAULTS[k] === 'boolean' ? v === '1' : v; }
-    if (!isPro() && PRO_RES.includes(S.res)) S.res = 3;
-    if (!isPro() && PRO_TABS.includes(screen)) screen = 'rta';
+    if (!isPro()) {   // a saved Pro setting, or a URL parameter, never opens a Pro feature without Pro
+      if (!FREE.res.includes(S.res)) S.res = 3;
+      if (!FREE.avg.includes(S.avg)) S.avg = 'fast';
+      if (!FREE.gen.includes(S.genType)) S.genType = 'pink';
+      if (screen === 'spectro') screen = 'rta';
+    }
     syncSegs(); $('#lineBtn').setAttribute('aria-pressed', String(S.showLine));
     setSource('sim'); uiGen(); uiCal(); uiPro(); show(screen);
     $('#proSheetBuy').addEventListener('click', buyPro); $('#proBuyBtn').addEventListener('click', () => openPro(null));
     $('#proSheetRestore').addEventListener('click', restorePro); $('#proRestoreBtn').addEventListener('click', restorePro);
     $('#proSheetClose').addEventListener('click', closePro); $('#proSheet').addEventListener('click', e => { if (e.target.id === 'proSheet') closePro(); });
     window.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#proSheet').hidden) closePro(); });
-    if (NATIVE && NATIVE.isPro) NATIVE.isPro().then(setPro).catch(() => {});
+    if (NATIVE && NATIVE.isPro) NATIVE.isPro().then(setPro).catch(() => {});   // the store's answer; offline, the cached one stands
+    // a purchase approved later (Ask to Buy), made on another device, or refunded: unlock or lock at once, no relaunch
+    if (NATIVE && NATIVE.onEntitlement) NATIVE.onEntitlement(v => { if (v && !isPro() && !$('#proSheet').hidden) proUnlocked(); else { const was = isPro(); setPro(v); if (v && !was) toast('Pro unlocked. Thank you!'); } });
     const warm = Number(Q.get('prewarm') || 0);
-    if (Q.get('play') === '1' && isPro()) genStart();
+    if (Q.get('play') === '1') genStart();
     if (warm > 0) { for (let t = 0; t < warm; t += 1 / 60) process(1 / 60); if (Q.has('freeze')) $('#freezeBtn').click(); }
     if (Q.get('mic') === '1' && !AUTO_MIC) enableMic();
     diag('start', { native: !!NATIVE, nativeMic: !!NATIVE_PERM, capacitor: !!window.Capacitor, isNativePlatform: !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()), autoMic: AUTO_MIC, pro: isPro(), ua: navigator.userAgent });

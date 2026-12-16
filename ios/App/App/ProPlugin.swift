@@ -21,10 +21,14 @@ public class ProPlugin: CAPPlugin, CAPBridgedPlugin {
     private var updates: Task<Void, Never>?
 
     public override func load() {
-        // Purchases that finish outside the app (Ask to Buy approval, another device) arrive here.
-        updates = Task.detached {
+        // Purchases and refunds that happen outside the app (Ask to Buy approval, another device, a refund) arrive here.
+        // Tell the page at once, so Pro unlocks (or locks) without a relaunch.
+        updates = Task.detached { [weak self] in
             for await result in Transaction.updates {
                 if case .verified(let transaction) = result { await transaction.finish() }
+                guard let self = self else { return }
+                let pro = await self.owned()
+                self.notifyListeners("entitlement", data: ["pro": pro])
             }
         }
     }
@@ -46,7 +50,8 @@ public class ProPlugin: CAPPlugin, CAPBridgedPlugin {
         Task {
             do {
                 if let product = try await Product.products(for: [productID]).first {
-                    call.resolve(["price": product.displayPrice])
+                    // displayPrice is the App Store's localized price for this user's storefront
+                    call.resolve(["price": product.displayPrice, "name": product.displayName])
                 } else {
                     call.resolve([:])
                 }
@@ -67,18 +72,21 @@ public class ProPlugin: CAPPlugin, CAPBridgedPlugin {
                     call.reject("The product is not available.")
                     return
                 }
+                // status tells the page what to say: purchased, cancelled, pending (Ask to Buy) or unverified
                 switch try await product.purchase() {
                 case .success(let verification):
                     if case .verified(let transaction) = verification {
                         await transaction.finish()
-                        call.resolve(["pro": true])
+                        call.resolve(["pro": true, "status": "purchased"])
                     } else {
-                        call.resolve(["pro": false])
+                        call.resolve(["pro": false, "status": "unverified"])
                     }
-                case .userCancelled, .pending:
-                    call.resolve(["pro": false])
+                case .userCancelled:
+                    call.resolve(["pro": false, "status": "cancelled"])
+                case .pending:
+                    call.resolve(["pro": false, "status": "pending"])
                 @unknown default:
-                    call.resolve(["pro": false])
+                    call.resolve(["pro": false, "status": "failed"])
                 }
             } catch {
                 call.reject("The purchase did not complete.")

@@ -70,18 +70,7 @@ write('assets/icon/pocket-rta-icon-rounded.svg', iconSVG({ rounded: true }));
 const markOnly = (id = 'k') => { const m = markBody(id); return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="160 160 704 704"><defs>${m.defs}</defs>${m.body}</svg>`; };
 write('assets/icon/pocket-rta-mark.svg', markOnly());
 
-// Android adaptive icon: 108dp canvas; safe zone is centre 66dp => scale mark into 61% of canvas
-{
-  const m = markBody('a');
-  const s = 0.60, t = 512 * (1 - s);
-  write('assets/icon/android/adaptive-foreground.svg', `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><defs>${m.defs}</defs><g transform="translate(${t} ${t}) scale(${s})">${m.body}</g></svg>`);
-  write('assets/icon/android/adaptive-background.svg', `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1024" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#101A2B"/><stop offset="1" stop-color="${C.ink}"/></linearGradient>
-    <radialGradient id="glow" cx="512" cy="540" r="470" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="${C.teal}" stop-opacity=".30"/><stop offset="1" stop-color="${C.steel}" stop-opacity="0"/></radialGradient></defs>
-    <rect width="1024" height="1024" fill="url(#bg)"/><rect width="1024" height="1024" fill="url(#glow)"/></svg>`);
-  const mm = markBody('mo', { mono: '#FFFFFF' });
-  write('assets/icon/android/adaptive-monochrome.svg', `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><g transform="translate(${t} ${t}) scale(${s})">${mm.body}</g></svg>`);
-}
+// Android adaptive icon layers are made from the chrome app icon artwork by tools/render-icons.js.
 
 // ---------- Pocket RTA wordmark ----------
 function wordmark(variant) {

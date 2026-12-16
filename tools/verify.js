@@ -8,7 +8,7 @@ const ROOT = path.resolve(__dirname, '..'), BASE = process.env.BASE || 'http://1
   // ---- phone viewport, simulated signal ----
   const c = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, permissions: ['microphone'] });
   const p = await c.newPage(); watch(p, 'phone');
-  await p.goto(`${BASE}/index.html?fresh=1&frame=0&status=1&seed=11&prewarm=14`); await p.evaluate(() => document.fonts.ready); await p.waitForTimeout(1200);
+  await p.goto(`${BASE}/index.html?fresh=1&frame=0&sim=1&status=1&seed=11&prewarm=14`); await p.evaluate(() => document.fonts.ready); await p.waitForTimeout(1200);
   const fps = await p.evaluate(() => new Promise(r => { let n = 0; const t0 = performance.now(); const f = () => { n++; if (performance.now() - t0 < 2000) requestAnimationFrame(f); else r(n / ((performance.now() - t0) / 1000)); }; requestAnimationFrame(f); }));
   log(`RTA render loop ${fps.toFixed(0)} fps (headless)`);
   await p.screenshot({ path: PV('01-rta.png') }); log('RTA');
@@ -46,7 +46,7 @@ const ROOT = path.resolve(__dirname, '..'), BASE = process.env.BASE || 'http://1
   await c.close();
   // ---- desktop, framed ----
   const d = await b.newContext({ viewport: { width: 1440, height: 960 }, deviceScaleFactor: 2 }); const q = await d.newPage(); watch(q, 'desktop');
-  await q.goto(`${BASE}/index.html?fresh=1&seed=11&prewarm=14`); await q.evaluate(() => document.fonts.ready); await q.waitForTimeout(1200); await q.screenshot({ path: PV('00-desktop-framed.png') }); log('Desktop framed layout');
+  await q.goto(`${BASE}/index.html?fresh=1&sim=1&seed=11&prewarm=14`); await q.evaluate(() => document.fonts.ready); await q.waitForTimeout(1200); await q.screenshot({ path: PV('00-desktop-framed.png') }); log('Desktop framed layout');
   await d.close(); await b.close();
   if (errors.length) { console.log('ERRORS:\n' + errors.join('\n')); process.exit(1); } else console.log('No JS errors or warnings.');
 })();

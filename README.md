@@ -13,8 +13,9 @@ python3 -m http.server 8765
 ```
 
 - On a desktop the app appears inside a phone frame (390 × 844). On a phone it fills the screen. Add `?frame=0` or `?frame=1` to force either layout.
-- The app starts with a **simulated signal**: pink noise through a typical room response, with an occasional ringing tone. Tap **SIM** (top right) or Settings → *Use microphone* to switch to the live mic.
-- **In the iOS app the microphone starts on its own.** First launch asks for microphone permission straight away; after that the app opens, and comes back from the background, already listening. The input button (top right) is pause/resume: **LIVE** while listening, **PAUSED** when stopped. A pause you choose holds when you switch apps; a fresh launch always starts listening. If permission is off, a full-screen panel explains it with an **Open Settings** button. If iOS ever wants a tap before audio may run, a single full-screen **Tap to start listening** panel appears. The app lets go of the mic when it leaves the screen (another app, a call, Siri) and opens a fresh one when it returns, so you never need to restart it.
+- **Every platform behaves the same: the microphone starts on its own** in the iOS app and in a browser. First launch asks for microphone permission straight away; after that the app opens, and comes back from the background, already listening. The input button (top right) is pause/resume: **LIVE** while listening, **PAUSED** when stopped. A pause you choose holds when you switch apps; a fresh launch always starts listening. If permission is off, a full-screen panel explains it, with an **Open Settings** button in the app and **Try again** in a browser (a browser can't open its own settings). If the platform ever wants a tap before audio may run, a single full-screen **Tap to start listening** panel appears. The app lets go of the mic when it leaves the screen (another app or tab, a call, Siri) and opens a fresh one when it returns, so you never need to restart it.
+- The **simulated signal** (pink noise through a typical room response, with an occasional ringing tone) is one tap away on the permission panel or in Settings. `?sim=1` starts on it with the old MIC/SIM switch; that is for screenshots and tests only.
+- Pro stays locked in the store apps and unlocked in a browser, which cannot take payments.
 - Desktop keys: `1`–`5` switch screens, `F` freeze, `R` reset peaks, `M` mic on/off. Touch or hover over the RTA or waterfall to read the frequency and level at the cursor.
 
 ## Screens
@@ -36,15 +37,16 @@ Settings are saved in `localStorage`. Live input uses `getUserMedia` with AGC, e
 index.html, css/app.css, js/app.js   the prototype (no dependencies, fonts bundled in fonts/)
 js/spl-worklet.js                    SPL meter on the audio thread (AudioWorklet; also loads in Node for tests)
 assets/icon/
-  pocket-rta-icon.svg                vector master (full-bleed, for App Store / Play)
-  pocket-rta-icon-rounded.svg        rounded-corner version for marketing and the web
-  pocket-rta-mark.svg                mark only, transparent
-  pocket-rta-icon-1024-appstore.png  App Store icon (opaque)
+  pocket-rta-icon-1024-chrome.png    THE app icon master for every platform (1024 RGB, no alpha)
+  pocket-rta-icon-1024-appstore.png  App Store icon (the master, opaque)
+  pocket-rta-icon-rounded-1024.png   the master with rounded corners, for marketing
+  pocket-rta-mark.svg                the in-app header mark (vector), transparent
+  pocket-rta-icon.svg, -rounded.svg  the earlier ring icon, kept as vector masters for the mark; not an app icon any more
   ios/icon-{1024,180,167,152,120,87,80,76,58,40,29}.png
-  android/playstore-icon-512.png
-  android/adaptive-{foreground,background,monochrome}.svg / -432.png   adaptive icon layers (108 dp @ xxxhdpi)
-  android/ic_launcher-{mdpi..xxxhdpi}.png                              legacy launcher icons
-  web/icon-192.png, icon-512.png
+  android/playstore-icon-512.png                                       Google Play icon (opaque square)
+  android/adaptive-{foreground,background,monochrome}-432.png          adaptive icon layers (108 dp @ xxxhdpi; art kept inside the 66 dp safe zone)
+  android/ic_launcher-{mdpi..xxxhdpi}.png                              legacy launcher icons (rounded)
+  web/icon-192.png, icon-512.png, icon-rounded-216.png (About screen)
 assets/logo/
   pocket-rta-wordmark-{dark,light}.svg / -4096.png   dark = for dark backgrounds, light = for light backgrounds (transparent PNG)
   pocket-rta-mark-2048.png
@@ -65,7 +67,7 @@ Palette: teal `#1A8FC0` / `#2BB3E8`, steel blue `#6F86B8` and lavender `#A98BD0`
 
 ## Rebuilding the assets
 
-The iOS app icon is the final chrome artwork, `assets/icon/pocket-rta-icon-1024-chrome.png` (1024 × 1024 RGB, no alpha). `tools/render-icons.js` makes every iOS size and the Xcode `AppIcon` from it; the SVG masters still drive the Android, web and marketing icons.
+**One icon everywhere.** The app icon on every platform and store is the final chrome artwork, `assets/icon/pocket-rta-icon-1024-chrome.png` (1024 × 1024 RGB, no alpha). `tools/render-icons.js` makes every iOS, web, Android and Google Play size, the Android adaptive layers and the Xcode `AppIcon` from it (`--app-icons-only` makes just those). Replace that one file to change the icon everywhere.
 
 Needs Node 18+ and `npm i playwright sharp opentype.js @fontsource/montserrat && npx playwright install chromium`.
 

@@ -17,10 +17,12 @@
 
   // ---------------- settings ----------------
   const DEFAULTS = { res: 3, weight: 'Z', avg: 'fast', splW: 'A', splT: 'fast', calOffset: 120, calRef: 94, calDate: null, pro: false, geqSet: 28,
-    rtaTop: 100, rtaRange: 60, showLine: true, specSpan: 10, specRange: 60, genType: 'pink', genFreq: 1000, genLevel: -18, sweepDur: 5, deviceId: '' };
+    rtaTop: 0, rtaRange: 60, scaleV: 2, showLine: true, specSpan: 10, specRange: 60, genType: 'pink', genFreq: 1000, genLevel: -18, sweepDur: 5, deviceId: '' };
   const KEY = 'pocketrta.v1';
   const S = Object.assign({}, DEFAULTS);
   if (!Q.has('fresh')) { try { Object.assign(S, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) { /* private mode */ } }
+  // Settings from before the RTA scale followed the signal: switch the scale to Auto once, so a fixed 80 dB top no longer pins every bar.
+  if (S.scaleV !== 2) { S.rtaTop = 0; S.rtaRange = Math.max(S.rtaRange, 60); S.scaleV = 2; }
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* ignore */ } };
 
   // ---------------- frequency grid: 1/24-octave fine bands, base-2, aligned so 1/1..1/12 bands are exact groups ----------------
@@ -84,6 +86,47 @@
     const off = new Int32Array(NF); let o = 0; for (let i = 0; i < NF; i++) { off[i] = o; o += count[i]; }
     return { start, count, off, w: Float64Array.from(w), nb, lin: new Float64Array(nb), db: new Float32Array(nb) };
   }
+  // ---- analyzer self-check ----
+  // The RTA reads levels from the engine's AnalyserNode. Web Audio defines its scaling (Blackman window, 1/N), but an engine
+  // that scales differently would shift every band by the same number of dB. So once per audio context the app plays a
+  // silent internal test tone of known level (-6 dBFS, exactly on an FFT bin) into an analyser of each size it uses, reads
+  // the result and corrects any difference. Nothing is audible: the probe goes through a gain of 0.
+  const PROBE = {};   // fftSize -> engine error in dB (reads high when positive); missing until measured
+  const probeGain = n => { const e = PROBE[n]; return e !== undefined && Math.abs(e) > 0.5 ? Math.pow(10, -e / 10) : 1; };
+  const PROBING = {};
+  function probeAnalyser(ctx, n) {
+    if (PROBE[n] !== undefined || ctx.state !== 'running') return Promise.resolve(PROBE[n]);
+    return PROBING[n] || (PROBING[n] = runProbe(ctx, n).finally(() => { PROBING[n] = null; }));
+  }
+  async function runProbe(ctx, n) {
+    const k = Math.round(1000 * n / ctx.sampleRate), amp = 0.5;
+    const osc = ctx.createOscillator(), g = ctx.createGain(), an = ctx.createAnalyser(), mute = ctx.createGain();
+    osc.frequency.value = k * ctx.sampleRate / n; g.gain.value = amp; an.fftSize = n; an.smoothingTimeConstant = 0; mute.gain.value = 0;
+    osc.connect(g); g.connect(an); an.connect(mute); mute.connect(ctx.destination); osc.start();
+    await new Promise(r => setTimeout(r, n / ctx.sampleRate * 1500 + 250));
+    const d = new Float32Array(n / 2); an.getFloatFrequencyData(d);
+    try { osc.stop(); } catch (e) { /* already */ }
+    [osc, g, an, mute].forEach(x => { try { x.disconnect(); } catch (e) { /* already */ } });
+    const got = d[k], want = 20 * Math.log10(amp / 2 * 0.42);   // sine at a bin centre: amplitude/2 x Blackman coherent gain
+    if (!isFinite(got) || got < want - 60) return undefined;    // the context was not really running; try again next time
+    PROBE[n] = Math.round((got - want) * 10) / 10;
+    diag('analyzer check', { fft: n, sampleRate: ctx.sampleRate, readDb: +got.toFixed(2), expectedDb: +want.toFixed(2), errorDb: PROBE[n] });
+    return PROBE[n];
+  }
+  // One-line diagnostics in the console (the iOS app forwards these to the Xcode / device log).
+  function diag(what, data) { try { console.log('[PocketRTA] ' + what + ' ' + JSON.stringify(data)); } catch (e) { /* ignore */ } }
+  // ---- RTA scale: Auto (rtaTop 0) keeps the loudest band 5-15 dB under the top, so bars never pin at the top ----
+  const AUTO = { top: 100, low: 0 };
+  const rtaTopNow = () => S.rtaTop || AUTO.top;
+  function autoScale(nb, dt) {
+    if (S.rtaTop) return;
+    let mx = -300; for (let b = 0; b < nb; b++) if (R.disp[b] > mx) mx = R.disp[b];
+    if (mx < -200) return;
+    const want = Math.min(150, Math.max(60, Math.ceil((mx + 5) / 10) * 10));
+    if (want > AUTO.top) { AUTO.top = want; AUTO.low = 0; }                        // louder: open up at once
+    else if (want < AUTO.top - 10) { if ((AUTO.low += dt) > 4) { AUTO.top -= 10; AUTO.low = 0; } }   // quieter: step down slowly
+    else AUTO.low = 0;
+  }
   function analyserToFine(an, map, out, gain) {
     an.getFloatFrequencyData(map.db);
     const db = map.db, lin = map.lin;
@@ -110,9 +153,12 @@
     const ctx = A.ctx;
     // WebKit moves the context to 'interrupted' (or 'suspended') when iOS takes the audio away; take it back when allowed.
     ctx.addEventListener('statechange', () => {
-      if (ctx.state === 'running' || document.hidden || A.src !== 'mic' || !NATIVE_MIC) return;
+      if (ctx.state === 'running' || document.hidden || A.src !== 'mic' || !AUTO_MIC) return;
       setTimeout(() => { if (ctx.state !== 'running' && !document.hidden && A.src === 'mic') { disableMic(true); setSource('off'); autoListen(); } }, 800);
     });
+    // Run the silent analyser self-check as soon as the context runs (it also runs again when the mic opens, if it has not yet).
+    const kick = () => { if (ctx.state === 'running') Promise.all([probeAnalyser(ctx, 8192), probeAnalyser(ctx, 2048)]).then(() => updateInputInfo()); };
+    setTimeout(kick, 400); ctx.addEventListener('statechange', kick);
     A.genAn = ctx.createAnalyser(); A.genAn.fftSize = 8192; A.genAn.smoothingTimeConstant = 0;
     A.genAn.minDecibels = -160; A.genAn.maxDecibels = 0;
     A.mapGen = buildMap(8192, ctx.sampleRate);
@@ -123,13 +169,24 @@
     return ctx;
   }
 
-  // In the iOS app the microphone starts on its own and a stopped mic shows as PAUSED ('off'); in a browser it falls back
-  // to the simulated signal ('sim').
-  const NATIVE_MIC = !!(window.PocketRTANative && window.PocketRTANative.micPermission);
-  const IDLE = NATIVE_MIC ? 'off' : 'sim';
+  // The microphone starts on its own on every platform (iOS app and browser) and a stopped mic shows as PAUSED ('off').
+  // ?sim=1 starts on the simulated signal instead, with the old MIC/SIM switch: it is for screenshots and tests only.
+  const AUTO_MIC = Q.get('sim') !== '1';
+  const IDLE = AUTO_MIC ? 'off' : 'sim';
+  const NATIVE_PERM = window.PocketRTANative && window.PocketRTANative.micPermission ? window.PocketRTANative : null;
+  // Microphone permission: 'granted', 'denied' or 'undetermined'. The app asks iOS; a browser asks the Permissions API
+  // where it can (it asks the user itself when the mic is opened).
+  async function micPermission() {
+    if (NATIVE_PERM) return NATIVE_PERM.micPermission();
+    try { const st = (await navigator.permissions.query({ name: 'microphone' })).state; return st === 'granted' || st === 'denied' ? st : 'undetermined'; }
+    catch (e) { return 'undetermined'; }
+  }
   async function enableMic(quiet) {
     const ctx = ensureCtx(); if (!ctx) return;
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { toast('Microphone access needs HTTPS or localhost. Using the simulated signal.'); return; }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      if (AUTO_MIC) { setSource(IDLE); showGate('error', 'This page can’t use the microphone. Open Pocket RTA from a secure (https) address.'); return false; }
+      toast('Microphone access needs HTTPS or localhost. Using the simulated signal.'); return false;
+    }
     if (A.starting) return A.starting;
     A.starting = openMic(ctx, quiet === true).finally(() => { A.starting = null; });
     return A.starting;
@@ -141,7 +198,7 @@
       if (NATIVE && NATIVE.prepareAudio) await NATIVE.prepareAudio();   // measurement mode, loudspeaker output
       const stream = await navigator.mediaDevices.getUserMedia({ audio });
       // The app went to the background, or the user paused, while the mic was opening: don't keep it.
-      if (NATIVE_MIC && (document.hidden || A.paused)) { stream.getTracks().forEach(t => t.stop()); return false; }
+      if (AUTO_MIC && (document.hidden || A.paused)) { stream.getTracks().forEach(t => t.stop()); return false; }
       if (NATIVE && NATIVE.prepareAudio) await NATIVE.prepareAudio();   // WebKit can change the session when capture starts
       disableMic(true);
       A.stream = stream;
@@ -161,12 +218,12 @@
       if (tr) tr.addEventListener('ended', () => {
         if (A.stream !== stream) return;   // an old stream we already replaced
         disableMic(true); setSource(IDLE);
-        if (NATIVE_MIC) { if (!document.hidden && !A.paused) setTimeout(autoListen, 600); }   // e.g. a call took the mic: take it back
+        if (AUTO_MIC) { if (!document.hidden && !A.paused) setTimeout(autoListen, 600); }   // e.g. a call took the mic: take it back
         else toast('Microphone disconnected. Using the simulated signal.');
       });
       // A stream iOS silences (another app took the audio) does not always end: if it stays mute while the app is on
       // screen, open a fresh one.
-      if (tr && NATIVE_MIC) tr.addEventListener('mute', () => setTimeout(() => {
+      if (tr && AUTO_MIC) tr.addEventListener('mute', () => setTimeout(() => {
         if (A.stream === stream && tr.muted && !document.hidden && !A.paused) { disableMic(true); setSource('off'); autoListen(); }
       }, 1500));
       // WebKit can leave the context suspended or interrupted when capture starts or the app returns to the foreground.
@@ -175,13 +232,16 @@
       setSource('mic');
       resetAll();
       listDevices();
+      diag('mic on', { native: !!NATIVE, nativeMic: !!NATIVE_PERM, sampleRate: ctx.sampleRate, ctxState: ctx.state, track: A.trackSettings, worklet: !!A.splNode, calOffset: S.calOffset });
+      // Check the engine's analyser scaling once per context (silent), then start the averages again with it applied.
+      Promise.all([probeAnalyser(ctx, 8192), probeAnalyser(ctx, 2048)]).then(() => { resetAll(); updateInputInfo(); });
       if (!quiet) toast('Microphone active' + (A.deviceLabel ? ': ' + A.deviceLabel : '') + '.');
       return true;
     } catch (err) {
       const denied = err && (err.name === 'NotAllowedError' || err.name === 'SecurityError');
       const why = denied ? 'permission was denied' : err && err.name === 'NotFoundError' ? 'no input device was found' : (err && err.message) || 'it could not be opened';
       setSource(IDLE);
-      if (NATIVE_MIC) showGate(denied ? 'denied' : 'error', 'The microphone could not start: ' + why + '.');
+      if (AUTO_MIC) showGate(denied ? 'denied' : 'error', 'The microphone could not start: ' + why + '.');
       else toast('Microphone unavailable: ' + why + '. Using the simulated signal.');
       return false;
     }
@@ -205,26 +265,28 @@
     console.warn('SPL worklet sent no readings; metering per frame instead.');
   }
 
-  // ---- automatic listening (iOS app) ----
-  // Starts the microphone with no tap where iOS allows it: asks for permission on first launch, then listens every time
-  // the app opens or returns to the foreground, unless the user paused it with the input button.
+  // ---- automatic listening (every platform) ----
+  // Starts the microphone with no tap where the platform allows it: asks for permission on first launch, then listens
+  // every time the app opens or returns to the screen, unless the user paused it with the input button.
   async function autoListen() {
-    if (!NATIVE_MIC || A.paused || document.hidden) return;
-    let st = await NATIVE.micPermission();
-    if (st === 'undetermined') st = await NATIVE.requestMic();   // the system prompt, shown straight away on first launch
+    if (!AUTO_MIC || A.paused || document.hidden) return;
+    let st = await micPermission();
+    if (st === 'undetermined' && NATIVE_PERM) st = await NATIVE_PERM.requestMic();   // the iOS prompt, straight away on first launch
     if (A.paused || document.hidden) return;
     if (st === 'denied') { disableMic(true); setSource('off'); showGate('denied'); return; }
     if (A.src === 'mic' && A.stream && A.ctx && A.ctx.state === 'running') { hideGate(); return; }
     const ok = await enableMic(true);
     if (!ok) return;
-    if (A.ctx.state !== 'running') showGate('tap');   // iOS wants a tap before audio may run
+    if (A.ctx.state !== 'running') showGate('tap');   // the platform wants a tap before audio may run
     else hideGate();
   }
   function pauseListening() { A.paused = true; disableMic(true); setSource(IDLE); L.inPeak = -100; hideGate(); }
   function resumeListening() { A.paused = false; hideGate(); if (A.ctx && A.ctx.state !== 'running') A.ctx.resume().catch(() => {}); return autoListen(); }
   const GATE = {
-    tap: { title: 'Tap to start listening', text: 'Pocket RTA needs one tap before iOS lets it use the microphone.', btn: 'Start listening', alt: false },
-    denied: { title: 'Microphone access is off', text: 'Pocket RTA can’t measure anything without the microphone. In Settings, turn on Microphone for Pocket RTA, then come back.', btn: 'Open Settings', alt: true },
+    tap: { title: 'Tap to start listening', text: 'Pocket RTA needs one tap before ' + (NATIVE_PERM ? 'iOS' : 'your browser') + ' lets it use the microphone.', btn: 'Start listening', alt: false },
+    denied: NATIVE_PERM
+      ? { title: 'Microphone access is off', text: 'Pocket RTA can’t measure anything without the microphone. In Settings, turn on Microphone for Pocket RTA, then come back.', btn: 'Open Settings', alt: true }
+      : { title: 'Microphone access is off', text: 'Pocket RTA can’t measure anything without the microphone. Allow the microphone for this site in your browser (the icon beside the address), then tap Try again.', btn: 'Try again', alt: true },
     error: { title: 'The microphone didn’t start', text: '', btn: 'Try again', alt: true },
   };
   function showGate(kind, detail) {
@@ -238,7 +300,7 @@
   }
   function hideGate() { A.gate = null; $('#micGate').hidden = true; }
   function gateAction() {
-    if (A.gate === 'denied') { NATIVE.openSettings(); return; }   // listening starts when the app comes back
+    if (A.gate === 'denied' && NATIVE_PERM) { NATIVE_PERM.openSettings(); return; }   // listening starts when the app comes back
     // A tap is a user gesture, so the audio context may start now.
     if (A.ctx && A.ctx.state !== 'running') A.ctx.resume().catch(() => {});
     hideGate(); resumeListening();
@@ -341,6 +403,7 @@
   function genStart() {
     const ctx = ensureCtx(); if (!ctx) return;
     A.genPlaying = true; buildGenSource(); applyGenLevel(); uiGen();
+    setTimeout(() => probeAnalyser(ctx, 8192), 300);
   }
   function genStop() {
     A.genPlaying = false; applyGenLevel(); clearInterval(A.sweepTimer);
@@ -382,7 +445,7 @@
       if (r.t >= T) { SIM.ring = null; SIM.nextRing = 6 + rand() * 6; }
     }
     const genOn = A.genPlaying && A.ctx && A.ctx.state === 'running';
-    if (genOn) analyserToFine(A.genAn, A.mapGen, genTmp, dbToP(SIM_GEN_DB + SIM_BASE));
+    if (genOn) analyserToFine(A.genAn, A.mapGen, genTmp, dbToP(SIM_GEN_DB + SIM_BASE) * probeGain(8192));
     const src = genOn ? 0 : dbToP(SIM_BASE + SIM_BAND_DB + SIM.drift);
     const a = 1 - Math.exp(-dt / 0.085);
     for (let i = 0; i < NF; i++) {
@@ -462,7 +525,7 @@
   }
   function resetPeaks() { R.peak.fill(-300); if (S.avg === 'inf') { R.sum.fill(0); R.sumT = 0; } }
   function resetSPL() { L.init = false; L.T = 0; for (const w of W3) L.E[w] = 0; L.histI = 0; L.histCount = 0; L.histAcc = 0; }
-  function resetAll() { resetRTA(); resetSPL(); }
+  function resetAll() { resetRTA(); resetSPL(); AUTO.top = 60; AUTO.low = 0; }   // the auto scale fits the fresh readings at once
 
   // One report from the audio-thread meter (about every 20 ms): mean-square levels relative to full scale, laid out as
   // [Fast/Slow levels for Z, A, C (6), their max since the last report (6), their min (6), sum of squares for Z, A, C (3),
@@ -492,14 +555,14 @@
     if (A.src === 'mic' && A.splNode && A.ctx && A.ctx.state === 'running' && (A.splWait += dt) > 2) useAnalyserSpl();
     const worklet = A.src === 'mic' && A.splNode;   // SPL, Leq and calibration are then fed by splReport()
     if (worklet && A.anMain) {
-      analyserToFine(A.anMain, A.mapMain, RAW, 1);
+      analyserToFine(A.anMain, A.mapMain, RAW, probeGain(8192));
       L.inPeak = Math.max(20 * Math.log10(A.splPk + 1e-9), L.inPeak - 30 * dt); A.splPk = 0;
     } else if (A.src === 'mic' && A.anMain) {
-      analyserToFine(A.anMain, A.mapMain, RAW, 1);
+      analyserToFine(A.anMain, A.mapMain, RAW, probeGain(8192));
       A.anSpl.getFloatFrequencyData(A.splBuf);
       let z = 0, a = 0, c = 0; const b = A.splBuf, wz = A.splW.Z, wa = A.splW.A, wc = A.splW.C;
       for (let k = 1; k < b.length; k++) { const v = b[k]; if (v < -200) continue; const p = Math.exp(v * LN10_10); z += p * wz[k]; a += p * wa[k]; c += p * wc[k]; }
-      pZ = z; pA = a; pC = c;
+      const gs = probeGain(2048); pZ = z * gs; pA = a * gs; pC = c * gs;
       A.anSpl.getFloatTimeDomainData(A.td); let pk = 0; for (let i = 0; i < A.td.length; i++) { const v = Math.abs(A.td[i]); if (v > pk) pk = v; }
       L.inPeak = Math.max(20 * Math.log10(pk + 1e-9), L.inPeak - 30 * dt);
     } else {
@@ -526,6 +589,7 @@
         let s = 0; for (let i = bands[b].i0; i < bands[b].i1; i++) s += R.avg[i];
         const db = pToDb(s * cal); R.disp[b] = db; if (db > R.peak[b]) R.peak[b] = db;
       }
+      autoScale(bands.length, dt);
     }
     // ---- spectrogram (fast, selected weighting) ----
     if (!R.specPaused) {
@@ -607,7 +671,7 @@
   function drawRTA() {
     const cv = $('#rtaCanvas'); const { g, W, H } = fit(cv);
     const Lm = 34, Rm = 8, Tm = 10, Bm = 22, pw = W - Lm - Rm, ph = H - Tm - Bm;
-    const top = S.rtaTop, range = S.rtaRange, bot = top - range;
+    const top = rtaTopNow(), range = S.rtaRange, bot = top - range;
     const y = db => Tm + (top - db) / range * ph, x = f => Lm + xNorm(f) * pw;
     g.clearRect(0, 0, W, H);
     // dB grid
@@ -700,7 +764,7 @@
     return lut;
   })();
   function pushSpecRow(pw, cal) {
-    const top = S.rtaTop - 9, lo = top - S.specRange, d = specRow.data;  // fine bands sit ~9 dB below 1/3-oct levels
+    const top = rtaTopNow() - 9, lo = top - S.specRange, d = specRow.data;  // fine bands sit ~9 dB below 1/3-oct levels
     for (let i = 0; i < NF; i++) {
       const v = clamp((pToDb(pw[i] * cal) - lo) / S.specRange, 0, 1), c = (v * 255) | 0;
       d[i * 4] = LUT[c * 3]; d[i * 4 + 1] = LUT[c * 3 + 1]; d[i * 4 + 2] = LUT[c * 3 + 2]; d[i * 4 + 3] = 255;
@@ -784,7 +848,7 @@
     if (!(A.genPlaying && A.ctx && A.ctx.state === 'running')) {
       g.font = `600 11px ${MONO}`; g.fillStyle = C.label; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('Signal off · dBFS', Lm + pw / 2, Tm + ph / 2); return;
     }
-    analyserToFine(A.genAn, A.mapGen, genFine, 1);
+    analyserToFine(A.genAn, A.mapGen, genFine, probeGain(8192));
     const bands = BANDS[3]; g.fillStyle = C.teal;
     const gr = g.createLinearGradient(0, Tm + ph, 0, Tm); gr.addColorStop(0, '#021420'); gr.addColorStop(0.6, '#2AA9E0'); gr.addColorStop(1, '#EAF8FF'); g.fillStyle = gr;
     for (const bd of bands) { let s = 0; for (let i = bd.i0; i < bd.i1; i++) s += genFine[i]; const lv = pToDb(s); if (lv <= top - range) continue; const x0 = x(bd.lo) + 1.5, x1 = x(bd.hi) - 1.5, yy = y(Math.min(lv, top)); g.fillRect(x0, yy, x1 - x0, Tm + ph - yy); }
@@ -870,10 +934,10 @@
     const chip = $('#srcChip'), on = src === 'mic';
     chip.classList.toggle('mic', on); chip.classList.toggle('off', src === 'off');
     // In the app the input button is pause/resume: LIVE while listening, PAUSED otherwise.
-    $('#srcLabel').textContent = NATIVE_MIC ? (on ? 'LIVE' : src === 'sim' ? 'SIM' : 'PAUSED') : on ? 'MIC' : 'SIM';
+    $('#srcLabel').textContent = AUTO_MIC ? (on ? 'LIVE' : src === 'sim' ? 'SIM' : 'PAUSED') : on ? 'MIC' : 'SIM';
     chip.setAttribute('aria-pressed', String(on));
-    chip.setAttribute('aria-label', NATIVE_MIC ? (on ? 'Listening. Tap to pause the microphone' : 'Paused. Tap to start listening') : 'Input source');
-    $('#micToggle').textContent = NATIVE_MIC ? (on ? 'Pause microphone' : 'Start listening') : on ? 'Use simulated signal' : 'Use microphone';
+    chip.setAttribute('aria-label', AUTO_MIC ? (on ? 'Listening. Tap to pause the microphone' : 'Paused. Tap to start listening') : 'Input source');
+    $('#micToggle').textContent = AUTO_MIC ? (on ? 'Pause microphone' : 'Start listening') : on ? 'Use simulated signal' : 'Use microphone';
     $('#micToggle').classList.toggle('accent', !on);
     updateInputInfo();
   }
@@ -883,6 +947,8 @@
     $('#setRate').textContent = A.ctx ? (A.ctx.sampleRate / 1000).toFixed(1).replace(/\.0$/, '') + ' kHz' : '48 kHz (simulated)';
     const sr = A.ctx ? A.ctx.sampleRate : 48000;
     $('#setFFT').textContent = `8192-pt FFT · ${(8192 / sr * 1000).toFixed(0)} ms · Blackman`;
+    const e = PROBE[8192];
+    $('#setCheck').textContent = e === undefined ? 'Runs when audio starts' : Math.abs(e) <= 0.5 ? `OK (${e >= 0 ? '+' : ''}${e.toFixed(1)} dB)` : `Corrected ${e > 0 ? '−' : '+'}${Math.abs(e).toFixed(1)} dB`;
     $('#setCh').textContent = mic && A.trackSettings && A.trackSettings.channelCount ? String(A.trackSettings.channelCount) + (A.trackSettings.channelCount === 1 ? ' (mono)' : '') : mic ? '1 (mono)' : '1 (simulated)';
   }
 
@@ -933,16 +999,19 @@
   const fmtBand = f => (f >= 1000 ? f / 1000 + ' kHz' : f + ' Hz');
   function renderGeq() {
     const on = S.res === 0; $('#geqPanel').hidden = !on; if (!on) return;
-    $('#geqSetTxt').textContent = (S.geqSet === 31 ? '31' : '28') + '-band GEQ';
+    $('#geqSetTxt').textContent = (S.geqSet === 31 ? '31' : '28') + '-band';
     const body = $('#geqBody'), key = G.list.map(s => s.band + ':' + s.cut).join('|');
     if (body._key === key) return; body._key = key;
     body.textContent = '';
-    if (!G.list.length) { const p = document.createElement('p'); p.textContent = 'Listening. Open the mics and raise the level slowly until it rings; a ringing band will show here.'; body.appendChild(p); return; }
+    $('#geqPanel').classList.toggle('ringing', G.list.length > 0);
+    if (!G.list.length) { const p = document.createElement('p'); p.textContent = 'Raise the level slowly. Ringing bands show here.'; body.appendChild(p); return; }
+    // one chip per ringing band: the GEQ fader and how far to pull it down
     for (const s of G.list) {
-      const row = document.createElement('div'); row.className = 'geq-row';
+      const chip = document.createElement('span'); chip.className = 'geq-chip';
+      chip.setAttribute('aria-label', fmtBand(s.band) + ': pull the fader down about ' + s.cut + ' dB');
       const f = document.createElement('b'); f.textContent = fmtBand(s.band);
-      const c = document.createElement('span'); c.textContent = 'pull the fader down about ' + s.cut + ' dB';
-      row.append(f, c); body.appendChild(row);
+      const c = document.createElement('i'); c.textContent = '−' + s.cut + ' dB';
+      chip.append(f, c); body.appendChild(chip);
     }
   }
   let lastText = 0;
@@ -978,7 +1047,7 @@
       $('#spF').textContent = fmtHzU(f);
       $('#spL').textContent = f1(pToDb(R.spec[bi] * dbToP(S.calOffset))) + ' dB';
       $('#spSpan').textContent = S.specSpan + ' s';
-      const top = S.rtaTop - 9; $('#spScale').textContent = `${top - S.specRange}–${top}`; $('#spScaleU').textContent = `dB(${S.weight})`;
+      const top = rtaTopNow() - 9; $('#spScale').textContent = `${top - S.specRange}–${top}`; $('#spScaleU').textContent = `dB(${S.weight})`;
     } else if (screen === 'gen') {
       if (A.genPlaying && A.ctx) {
         A.genAn.getFloatTimeDomainData(A.genTd); let e = 0; for (let i = 0; i < A.genTd.length; i++) e += A.genTd[i] * A.genTd[i];
@@ -1026,7 +1095,7 @@
 
     $$('.seg, .seg-tiles').forEach(bindSeg); syncSegs();
     $$('.tabbar button').forEach(b => b.addEventListener('click', () => show(b.dataset.tab)));
-    const toggleInput = () => (NATIVE_MIC ? (A.src === 'mic' ? pauseListening() : resumeListening()) : A.src === 'mic' ? disableMic() : enableMic());
+    const toggleInput = () => (AUTO_MIC ? (A.src === 'mic' ? pauseListening() : resumeListening()) : A.src === 'mic' ? disableMic() : enableMic());
     $('#srcChip').addEventListener('click', toggleInput);
     $('#micToggle').addEventListener('click', toggleInput);
     $('#gateBtn').addEventListener('click', gateAction);
@@ -1063,16 +1132,16 @@
     // Leaving and coming back. iOS hands the web view a dead capture stream after another app has had the screen or the
     // audio, so the app lets go of the microphone when it leaves and opens a fresh one when it comes back. Every signal iOS
     // gives is used: page visibility, the app's pause/resume, audio interruptions (calls, Siri, alarms) and a stream gone mute.
-    const toBackground = () => { if (NATIVE_MIC && A.src === 'mic') { disableMic(true); setSource('off'); } };
+    const toBackground = () => { if (AUTO_MIC && A.src === 'mic') { disableMic(true); setSource('off'); } };
     const toForeground = () => {
       if (document.hidden) return;
       if (A.ctx && A.ctx.state !== 'running') A.ctx.resume().catch(() => {});
-      if (NATIVE_MIC) autoListen();
+      if (AUTO_MIC) autoListen();
     };
     document.addEventListener('visibilitychange', () => (document.hidden ? toBackground() : toForeground()));
     document.addEventListener('pause', toBackground);
     document.addEventListener('resume', () => setTimeout(toForeground, 250));
-    if (NATIVE_MIC && NATIVE.onInterruption) NATIVE.onInterruption(st => (st === 'began' ? toBackground() : setTimeout(toForeground, 250)));
+    if (NATIVE_PERM && NATIVE_PERM.onInterruption) NATIVE_PERM.onInterruption(st => (st === 'began' ? toBackground() : setTimeout(toForeground, 250)));
     if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) navigator.mediaDevices.addEventListener('devicechange', listDevices);
 
     // screenshot / demo parameters
@@ -1089,10 +1158,11 @@
     const warm = Number(Q.get('prewarm') || 0);
     if (Q.get('play') === '1' && isPro()) genStart();
     if (warm > 0) { for (let t = 0; t < warm; t += 1 / 60) process(1 / 60); if (Q.has('freeze')) $('#freezeBtn').click(); }
-    if (Q.get('mic') === '1') enableMic();
-    if (NATIVE_MIC) { setSource('off'); autoListen(); }   // the app opens straight into a live reading
+    if (Q.get('mic') === '1' && !AUTO_MIC) enableMic();
+    diag('start', { native: !!NATIVE, nativeMic: !!NATIVE_PERM, capacitor: !!window.Capacitor, isNativePlatform: !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()), autoMic: AUTO_MIC, pro: isPro(), ua: navigator.userAgent });
+    if (AUTO_MIC) { setSource('off'); autoListen(); }   // opens straight into a live reading, in the app and in a browser
     requestAnimationFrame(t => { last = t; requestAnimationFrame(frame); });
   }
-  window.PocketRTA = { S, A, R, L, G, BANDS, isPro, show, enableMic, genStart, genStop, resetAll, pauseListening, resumeListening, autoListen };
+  window.PocketRTA = { S, A, R, L, G, BANDS, PROBE, isPro, show, enableMic, genStart, genStop, resetAll, pauseListening, resumeListening, autoListen, rtaTopNow };
   init();
 })();

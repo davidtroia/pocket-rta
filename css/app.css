@@ -447,3 +447,15 @@ body.framed .tabbar,body.status .tabbar{height:62px;padding:0 4px;margin-bottom:
 .gate-card .btn{flex:none;width:100%;height:50px;border-radius:15px;font-size:15px}
 .gate-alt{padding:10px 14px;background:none;border:0;color:var(--mute);font-size:13px}
 @media (prefers-reduced-motion:reduce){.gate[data-kind="tap"] .gate-icon{animation:none}}
+
+/* Ring-out tips: one slim line under the RTA graph (never over the bars) */
+.geq{flex:none;display:flex;align-items:center;gap:10px;min-height:34px;padding:6px 10px;border:0;border-radius:var(--r);background:var(--panel)}
+.geq-h{flex:none;display:flex;flex-direction:column;gap:2px;margin:0}
+.geq-h span{font:600 11px/1 var(--ui);color:var(--mute)}
+.geq-h em{font:500 10px/1 var(--ui);font-style:normal;color:var(--sig)}
+.geq-body{flex:1;min-width:0;display:flex;gap:6px;overflow-x:auto;scrollbar-width:none}
+.geq-body::-webkit-scrollbar{display:none}
+.geq-body p{margin:0;font-size:12px;line-height:1.3;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.geq-chip{flex:none;display:inline-flex;align-items:baseline;gap:5px;padding:4px 8px;border-radius:9px;background:rgba(255,77,79,.12)}
+.geq-chip b{font:600 13px/1.1 var(--ui);font-variant-numeric:tabular-nums;color:var(--red)}
+.geq-chip i{font:500 12px/1.1 var(--ui);font-style:normal;color:var(--text)}

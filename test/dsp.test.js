@@ -26,7 +26,7 @@ async function withMic(samples, loop, fn) {
     const c = await b.newContext({ viewport: { width: 390, height: 844 }, permissions: ['microphone'] });
     const p = await c.newPage(); const errs = [];
     p.on('pageerror', e => errs.push(e.message));
-    await p.goto(`http://127.0.0.1:${server.address().port}/index.html?fresh=1&frame=0&avg=inf`);
+    await p.goto(`http://127.0.0.1:${server.address().port}/index.html?fresh=1&frame=0&sim=1&avg=inf`);
     await p.evaluate(() => PocketRTA.enableMic());
     await p.waitForFunction(() => PocketRTA.A.src === 'mic', null, { timeout: 10000 });
     await fn(p);

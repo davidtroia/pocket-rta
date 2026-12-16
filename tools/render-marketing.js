@@ -21,7 +21,7 @@ const SHOTS = [
   const ui = await browser.newContext({ viewport: { width: 430, height: 932 }, deviceScaleFactor: 3 });
   for (const s of SHOTS) {
     const p = await ui.newPage(); p.on('pageerror', e => errors.push(s.id + ': ' + e.message)); p.on('console', m => m.type() === 'error' && errors.push(s.id + ': ' + m.text()));
-    await p.goto(`${BASE}/index.html?fresh=1&frame=0&status=1&shot=1&screen=${s.screen}&${s.q}`);
+    await p.goto(`${BASE}/index.html?fresh=1&frame=0&sim=1&status=1&shot=1&screen=${s.screen}&${s.q}`);
     await p.evaluate(() => document.fonts.ready); await p.waitForTimeout(s.wait || 1200);
     const f = out(`assets/screenshots/raw/${s.id}.png`); await p.screenshot({ path: f }); await optimise(f); console.log(f); await p.close();
   }

@@ -4,7 +4,15 @@
   'use strict';
   const C = window.Capacitor;
   if (!C || !C.isNativePlatform || !C.isNativePlatform()) return;
-  const Pro = C.registerPlugin('Pro'), Audio = C.registerPlugin('AudioSession');
+  // Capacitor's registerPlugin() lives in @capacitor/core, which this no-bundler app does not load; the native shell
+  // injects only the low-level bridge. So call the plugins through that bridge directly (the same calls registerPlugin
+  // makes): nativePromise(plugin, method, options) and addListener(plugin, event, callback).
+  const plugin = name => (typeof C.registerPlugin === 'function' ? C.registerPlugin(name) : new Proxy({}, {
+    get: (t, m) => (m === 'then' ? undefined
+      : m === 'addListener' ? (ev, cb) => C.addListener(name, ev, cb)
+      : opts => C.nativePromise(name, String(m), opts || {})),
+  }));
+  const Pro = plugin('Pro'), Audio = plugin('AudioSession');
   const N = {
     price: undefined,                                    // the store's localized price, filled in once loaded
     isPro: async () => !!(await Pro.isPro()).pro,

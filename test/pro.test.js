@@ -112,6 +112,19 @@ const BUY_OK = `localStorage.setItem('stubPro','1'); return true;`;
   ok('shim: purchase goes through the native plugin and unlocks', await p.evaluate(() => PocketRTA.isPro()) && (await p.evaluate(() => window.__calls)).includes('Pro.buy'));
   ok('shim: the app checks the store at launch', (await p.evaluate(() => window.__calls)).includes('Pro.isPro'));
   ok('shim: no page errors', p.errs.length === 0, p.errs.join('|'));
+  // the real iOS shell: Capacitor injects only its low-level bridge (no registerPlugin from @capacitor/core)
+  const RAW = `window.__calls=[];const reply=(n,m)=>m==='isPro'?{pro:false}:m==='buy'||m==='restore'?{pro:true}:m==='getProduct'?{price:'$1.99'}:m==='micPermission'||m==='requestMic'?{state:'granted'}:{};`
+    + `window.Capacitor={isNativePlatform:()=>true,nativePromise:async(n,m,o)=>{window.__calls.push(n+'.'+m);return reply(n,m)},addListener:(n,e,cb)=>{window.__calls.push(n+'.addListener:'+e);return {remove:async()=>{}}}};`
+    + `navigator.mediaDevices.getUserMedia=async()=>new AudioContext().createMediaStreamDestination().stream;`;
+  p = await open(RAW, base.replace('&sim=1', ''));
+  ok('real shell (no registerPlugin): bridge loads without errors', p.errs.length === 0 && await p.evaluate(() => typeof window.PocketRTANative === 'object'), p.errs.join('|'));
+  ok('real shell: Pro is locked until bought', !(await p.evaluate(() => PocketRTA.isPro())) && (await p.evaluate(() => window.__calls)).includes('Pro.isPro'));
+  ok('real shell: listens for audio interruptions', (await p.evaluate(() => window.__calls)).includes('AudioSession.addListener:interruption'));
+  await p.waitForFunction(() => PocketRTA.A.src === 'mic' || !document.querySelector('#micGate').hidden, null, { timeout: 5000 }).catch(() => {});
+  if (await p.isVisible('#micGate')) await p.click('#gateBtn');
+  await p.waitForFunction(() => PocketRTA.A.src === 'mic', null, { timeout: 5000 }).catch(() => {});
+  ok('real shell: asks iOS for the mic, sets measurement mode, listens', (await p.evaluate(() => window.__calls)).includes('AudioSession.micPermission') && (await p.evaluate(() => window.__calls)).includes('AudioSession.prepare') && await p.evaluate(() => PocketRTA.A.src === 'mic'));
+  ok('real shell: input button says LIVE', (await p.evaluate(() => document.querySelector('#srcLabel').textContent)) === 'LIVE');
   p = await open(null);
   ok('shim: does nothing in a browser', await p.evaluate(() => window.PocketRTANative === undefined));
 

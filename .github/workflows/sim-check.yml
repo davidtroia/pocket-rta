@@ -3,11 +3,9 @@ name: iOS simulator check
 # Runs the real iOS app (Debug, Xcode 27, iOS 27 SDK) in an iPhone simulator and prints what the app reports about itself:
 # whether it detects that it is inside the native app, the microphone start-up, and the analyser self-check. The app's
 # console lines start with [PocketRTA]; Capacitor forwards them to the app's standard output in Debug builds.
+# Run by hand only while the app is back on build 17's code, which has no [PocketRTA] start-up log lines.
 on:
   workflow_dispatch:
-  pull_request:
-    branches: [main]
-    paths: ['ios/**', 'js/**', 'index.html', 'capacitor.config.json', '.github/workflows/sim-check.yml']
 
 permissions:
   contents: read

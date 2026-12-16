@@ -21,15 +21,13 @@ async function run(samples, geqSet, ms = 3500) {
   try {
     const p = await (await b.newContext({ viewport: { width: 390, height: 844 }, permissions: ['microphone'] })).newPage();
     const errs = []; p.on('pageerror', e => errs.push(e.message));
-    await p.goto(`http://127.0.0.1:${server.address().port}/index.html?frame=0&fresh=1&sim=1&res=0&geqSet=${geqSet}`);
+    await p.goto(`http://127.0.0.1:${server.address().port}/index.html?frame=0&fresh=1&res=0&geqSet=${geqSet}`);
     await p.evaluate(() => PocketRTA.enableMic()); await p.waitForFunction(() => PocketRTA.A.src === 'mic', null, { timeout: 10000 });
     await p.waitForTimeout(ms);
     const list = await p.evaluate(() => PocketRTA.G.list.map(s => ({ band: s.band, cut: s.cut, prom: s.prom })));
     const text = await p.textContent('#geqBody'), shown = await p.evaluate(() => !document.getElementById('geqPanel').hidden);
     const label = await p.evaluate(() => [...document.querySelectorAll('#geqBody .geq-chip')].map(c => c.getAttribute('aria-label')).join(' | '));
-    // the tips sit in one slim line under the graph, never over it
-    const layout = await p.evaluate(() => { const g = document.getElementById('geqPanel').getBoundingClientRect(), pl = document.querySelector('[data-screen=rta] .plot').getBoundingClientRect(); return { below: g.top >= pl.bottom - 0.5, h: g.height }; });
-    return { list, text, label, layout, shown, errs };
+    return { list, text, label, shown, errs };
   } finally { await b.close(); }
 }
 
@@ -43,10 +41,8 @@ async function run(samples, geqSet, ms = 3500) {
   ok('1 kHz tone: one suggestion', r.list.length === 1, JSON.stringify(r.list));
   ok('1 kHz tone: fader is 1 kHz', r.list[0] && r.list[0].band === 1000, JSON.stringify(r.list));
   ok('1 kHz tone: cut is between 2 and 6 dB', r.list[0] && r.list[0].cut >= 2 && r.list[0].cut <= 6, JSON.stringify(r.list));
-  ok('panel names the fader and the cut', /1 kHz/.test(r.text) && /−\d+ dB/.test(r.text), r.text);
+  ok('panel names the fader and the cut', /1 kHz/.test(r.text) && /\u2212\d+ dB/.test(r.text), r.text);
   ok('screen readers hear the full advice', /1 kHz: pull the fader down about \d+ dB/.test(r.label), r.label);
-  ok('ring-out tips sit under the graph, not over it', r.layout.below, JSON.stringify(r.layout));
-  ok('ring-out tips take one slim line (under 48 px)', r.layout.h < 48, JSON.stringify(r.layout));
   ok('no page errors', r.errs.length === 0, r.errs.join('|'));
 
   r = await run(mix(bed, sine(3900, -30, 6)), 28);

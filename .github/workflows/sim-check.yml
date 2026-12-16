@@ -36,8 +36,13 @@ jobs:
         id: sim
         run: |
           xcrun simctl list runtimes
-          rt=$(xcrun simctl list runtimes -j | python3 -c "import json,sys; r=[x for x in json.load(sys.stdin)['runtimes'] if x['platform']=='iOS' and x['isAvailable']]; r.sort(key=lambda x:[int(p) for p in x['version'].split('.')]); print(r[-1]['identifier'])")
-          dt=$(xcrun simctl list devicetypes -j | python3 -c "import json,sys; d=[x['identifier'] for x in json.load(sys.stdin)['devicetypes'] if 'iPhone' in x['name'] and 'Pro' in x['name']]; print(d[-1])")
+          # newest general iOS runtime (not a device-specific one), and an iPhone that runtime supports
+          read rt dt < <(xcrun simctl list runtimes -j | python3 -c "
+          import json, re, sys
+          r = [x for x in json.load(sys.stdin)['runtimes'] if x['platform'] == 'iOS' and x['isAvailable'] and re.search(r'SimRuntime\.iOS-\d+-\d+$', x['identifier'])]
+          r.sort(key=lambda x: [int(p) for p in x['version'].split('.')])
+          t = r[-1]; d = [x['identifier'] for x in t['supportedDeviceTypes'] if x['name'].startswith('iPhone')]
+          print(t['identifier'], d[-1])")
           udid=$(xcrun simctl create prta "$dt" "$rt"); echo "udid=$udid" >> "$GITHUB_OUTPUT"
           xcrun simctl boot "$udid"; xcrun simctl bootstatus "$udid" -b
           echo "Booted $dt on $rt"

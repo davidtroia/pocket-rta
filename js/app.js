@@ -96,7 +96,10 @@
   }
 
   // ---------------- audio state ----------------
+  // SPL comes from an AudioWorklet (js/spl-worklet.js) that meters every sample; the 2048-point analyser (anSpl) is only a
+  // fallback for engines without AudioWorklet, where readings depend on the frame rate.
   const A = { ctx: null, src: 'sim', stream: null, micNode: null, anMain: null, anSpl: null, mapMain: null, splW: null, splBuf: null, td: null,
+    splNode: null, splModule: null, splPk: 0,
     genAn: null, mapGen: null, genGain: null, genEnv: null, genNode: null, genPlaying: false, genStartedAt: 0, sweepTimer: 0, sweepT0: 0, buffers: {}, deviceLabel: '', trackSettings: null };
 
   function ensureCtx() {
@@ -128,10 +131,14 @@
       A.stream = stream;
       A.micNode = ctx.createMediaStreamSource(stream);
       A.anMain = ctx.createAnalyser(); A.anMain.fftSize = 8192; A.anMain.smoothingTimeConstant = 0; A.anMain.minDecibels = -160; A.anMain.maxDecibels = 0;
-      A.anSpl = ctx.createAnalyser(); A.anSpl.fftSize = 2048; A.anSpl.smoothingTimeConstant = 0; A.anSpl.minDecibels = -160; A.anSpl.maxDecibels = 0;
-      A.micNode.connect(A.anMain); A.micNode.connect(A.anSpl);
+      A.micNode.connect(A.anMain);
       A.mapMain = buildMap(8192, ctx.sampleRate);
-      buildSplWeights(ctx.sampleRate);
+      A.splNode = await startSplMeter(ctx);
+      if (A.splNode) A.micNode.connect(A.splNode);
+      else {
+        A.anSpl = ctx.createAnalyser(); A.anSpl.fftSize = 2048; A.anSpl.smoothingTimeConstant = 0; A.anSpl.minDecibels = -160; A.anSpl.maxDecibels = 0;
+        A.micNode.connect(A.anSpl); buildSplWeights(ctx.sampleRate);
+      }
       const tr = stream.getAudioTracks()[0];
       A.deviceLabel = tr ? tr.label : '';
       A.trackSettings = tr && tr.getSettings ? tr.getSettings() : null;
@@ -149,8 +156,21 @@
   function disableMic(silent) {
     if (A.stream) A.stream.getTracks().forEach(t => t.stop());
     if (A.micNode) try { A.micNode.disconnect(); } catch (e) { /* already */ }
-    A.stream = null; A.micNode = null; A.anMain = null; A.anSpl = null;
+    if (A.splNode) { A.splNode.port.onmessage = null; try { A.splNode.disconnect(); } catch (e) { /* already */ } }
+    A.stream = null; A.micNode = null; A.anMain = null; A.anSpl = null; A.splNode = null; A.splPk = 0;
     if (!silent) { setSource('sim'); resetAll(); }
+  }
+  // The audio-thread meter. Resolves to null where AudioWorklet is missing or the module will not load.
+  async function startSplMeter(ctx) {
+    if (!ctx.audioWorklet || typeof AudioWorkletNode !== 'function') return null;
+    try {
+      if (!A.splModule) A.splModule = ctx.audioWorklet.addModule('js/spl-worklet.js');
+      await A.splModule;
+      const n = new AudioWorkletNode(ctx, 'spl-meter', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1], channelCount: 1, channelCountMode: 'explicit', channelInterpretation: 'speakers' });
+      n.port.onmessage = e => splReport(e.data, ctx.sampleRate);
+      n.connect(ctx.destination);   // its output is silent; the connection keeps the node pulled by the render graph in every engine
+      return n;
+    } catch (e) { console.warn('SPL worklet unavailable, metering per frame instead:', e); A.splModule = null; return null; }
   }
   function buildSplWeights(sr) {
     const nb = 1024, df = sr / 2048;
@@ -361,10 +381,34 @@
   function resetSPL() { L.init = false; L.T = 0; for (const w of W3) L.E[w] = 0; L.histI = 0; L.histCount = 0; L.histAcc = 0; }
   function resetAll() { resetRTA(); resetSPL(); }
 
+  // One report from the audio-thread meter (about every 20 ms): mean-square levels relative to full scale, laid out as
+  // [Fast/Slow levels for Z, A, C (6), their max since the last report (6), their min (6), sum of squares for Z, A, C (3),
+  // samples covered, input peak]. Max, min and Leq accumulate here, so the result is the same however often frames draw.
+  function splReport(r, fs) {
+    if (A.src !== 'mic' || !A.splNode) return;
+    const cal = dbToP(S.calOffset), n = r[21], dt = n / fs;
+    if (!L.init) { for (const w of W3) for (const t of T2) { L.max[w + t] = -300; L.min[w + t] = 300; } L.init = true; }
+    L.T += dt;
+    for (let i = 0; i < 3; i++) {
+      const w = W3[i]; L.E[w] += r[18 + i] / fs * cal; L.inst[w] = r[18 + i] / n * cal;
+      for (let j = 0; j < 2; j++) {
+        const k = w + T2[j], x = 2 * i + j; L.tw[k] = r[x] * cal;
+        const hi = pToDb(r[6 + x] * cal); if (hi > L.max[k]) L.max[k] = hi;
+        if (L.T > 1.5) { const lo = pToDb(r[12 + x] * cal); if (lo < L.min[k]) L.min[k] = lo; }
+      }
+    }
+    if (r[22] > A.splPk) A.splPk = r[22];
+    if (CAL.on) { CAL.acc += r[18] / fs; CAL.t += dt; if (CAL.t >= CAL.dur) finishCal(); }
+  }
+
   function process(dt) {
     const cal = dbToP(S.calOffset);
     let pZ, pA, pC;
-    if (A.src === 'mic' && A.anMain) {
+    const worklet = A.src === 'mic' && A.splNode;   // SPL, Leq and calibration are then fed by splReport()
+    if (worklet && A.anMain) {
+      analyserToFine(A.anMain, A.mapMain, RAW, 1);
+      L.inPeak = Math.max(20 * Math.log10(A.splPk + 1e-9), L.inPeak - 30 * dt); A.splPk = 0;
+    } else if (A.src === 'mic' && A.anMain) {
       analyserToFine(A.anMain, A.mapMain, RAW, 1);
       A.anSpl.getFloatFrequencyData(A.splBuf);
       let z = 0, a = 0, c = 0; const b = A.splBuf, wz = A.splW.Z, wa = A.splW.A, wc = A.splW.C;
@@ -378,7 +422,7 @@
       for (let i = 0; i < NF; i++) { const p = RAW[i]; pZ += p; pA += p * WFINE.A[i]; pC += p * WFINE.C[i]; }
       L.inPeak = Math.max(pToDb(pZ) + 11, L.inPeak - 30 * dt);
     }
-    if (CAL.on) { CAL.acc += pZ * dt; CAL.t += dt; if (CAL.t >= CAL.dur) finishCal(); }
+    if (CAL.on && !worklet) { CAL.acc += pZ * dt; CAL.t += dt; if (CAL.t >= CAL.dur) finishCal(); }
 
     if (S.res === 0 && !R.frozen) geqStep(dt, cal);
     // ---- RTA averaging (power domain, selected weighting) ----
@@ -410,20 +454,23 @@
         R.rowAcc.fill(0); R.rowT = 0;
       }
     }
-    // ---- SPL ----
-    const inst = { Z: pZ * cal, A: pA * cal, C: pC * cal };
-    L.inst = inst;
-    if (!L.init) { for (const w of W3) for (const t of T2) { L.tw[w + t] = inst[w]; L.max[w + t] = -300; L.min[w + t] = 300; } L.init = true; }
-    L.T += dt;
-    for (const w of W3) {
-      L.E[w] += inst[w] * dt;
-      for (const t of T2) {
-        const k = w + t; L.tw[k] += (inst[w] - L.tw[k]) * (1 - Math.exp(-dt / TAU[t]));
-        const db = pToDb(L.tw[k]);
-        if (db > L.max[k]) L.max[k] = db;
-        if (L.T > 1.5 && db < L.min[k]) L.min[k] = db;
+    // ---- SPL (per frame for the simulation and the no-worklet fallback) ----
+    if (!worklet) {
+      const inst = { Z: pZ * cal, A: pA * cal, C: pC * cal };
+      L.inst = inst;
+      if (!L.init) { for (const w of W3) for (const t of T2) { L.tw[w + t] = inst[w]; L.max[w + t] = -300; L.min[w + t] = 300; } L.init = true; }
+      L.T += dt;
+      for (const w of W3) {
+        L.E[w] += inst[w] * dt;
+        for (const t of T2) {
+          const k = w + t; L.tw[k] += (inst[w] - L.tw[k]) * (1 - Math.exp(-dt / TAU[t]));
+          const db = pToDb(L.tw[k]);
+          if (db > L.max[k]) L.max[k] = db;
+          if (L.T > 1.5 && db < L.min[k]) L.min[k] = db;
+        }
       }
     }
+    if (!L.init) return;   // worklet path: no report since the last reset yet
     L.histAcc += dt;
     while (L.histAcc >= 0.1) {
       L.histAcc -= 0.1;

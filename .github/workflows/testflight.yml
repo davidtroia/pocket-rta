@@ -17,7 +17,7 @@ on:
         description: "GitHub Mac to build on (try another when one pool has no free machines)"
         type: choice
         default: macos-latest
-        options: [macos-latest, macos-15-intel, macos-15]
+        options: [macos-latest, macos-26, macos-15-intel, macos-15]
 
 permissions:
   contents: read
@@ -62,13 +62,20 @@ jobs:
           sys.exit(1 if bad else 0)
           PY
 
-      - name: Use the newest Xcode 26
+      - name: Use the newest Xcode (27 when this Mac has it)
         run: |
-          # App Store uploads must be built with Xcode 26 (the iOS 26 SDK); pick the newest one this Mac has.
-          x=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
-          if [ -z "$x" ]; then echo "::error::This Mac has no Xcode 26. Available: $(ls -d /Applications/Xcode*.app | xargs -n1 basename | tr '\n' ' ')"; exit 1; fi
+          # From April 2027 App Store Connect requires the iOS 27 SDK (Xcode 27) (warning ITMS-90725). Use the newest
+          # released Xcode 27 on this Mac; fall back to the newest Xcode 26 with a warning. Betas cannot ship to the store.
+          pick() { ls -d /Applications/Xcode_$1*.app 2>/dev/null | grep -iv beta | sort -V | tail -1; }
+          x=$(pick 27)
+          if [ -z "$x" ]; then
+            x=$(pick 26)
+            echo "::warning::This Mac has no Xcode 27, so the build uses $(basename "$x") and Apple will flag it with ITMS-90725. Available: $(ls -d /Applications/Xcode*.app | xargs -n1 basename | tr '\n' ' ')"
+          fi
+          if [ -z "$x" ]; then echo "::error::This Mac has no Xcode 26 or 27. Available: $(ls -d /Applications/Xcode*.app | xargs -n1 basename | tr '\n' ' ')"; exit 1; fi
           sudo xcode-select -s "$x/Contents/Developer"
           xcodebuild -version
+          echo "::notice::Building with $(xcodebuild -version | head -1) ($(xcodebuild -version | tail -1)), iOS SDK $(xcrun --sdk iphoneos --show-sdk-version)"
 
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

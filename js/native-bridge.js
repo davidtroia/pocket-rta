@@ -11,6 +11,9 @@
     buyPro: async () => !!(await Pro.buy()).pro,
     restorePro: async () => !!(await Pro.restore()).pro,
     prepareAudio: async () => { try { await Audio.prepare(); } catch (e) { /* carry on with the default session */ } },
+    micPermission: async () => { try { return (await Audio.permission()).state; } catch (e) { return 'unknown'; } },   // granted | denied | prompt
+    requestMic: async () => { try { return (await Audio.requestPermission()).state; } catch (e) { return 'unknown'; } },  // the system prompt, no tap needed
+    openSettings: async () => { try { await Audio.openSettings(); } catch (e) { /* nothing to open */ } },
   };
   Pro.getProduct().then(r => { if (r && r.price) N.price = r.price; }).catch(() => {});
   window.PocketRTANative = N;

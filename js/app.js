@@ -98,7 +98,10 @@
   // ---------------- audio state ----------------
   // SPL comes from an AudioWorklet (js/spl-worklet.js) that meters every sample; the 2048-point analyser (anSpl) is only a
   // fallback for engines without AudioWorklet, where readings depend on the frame rate.
-  const A = { ctx: null, src: 'sim', stream: null, micNode: null, anMain: null, anSpl: null, mapMain: null, splW: null, splBuf: null, td: null,
+  const NATIVE = window.PocketRTANative || null;
+  const IDLE = NATIVE ? 'off' : 'sim';
+  const AUTO_MIC = !!(NATIVE && NATIVE.micPermission);   // the iOS app's bridge   // what runs while the microphone is not live
+  const A = { ctx: null, src: IDLE, stream: null, micNode: null, anMain: null, anSpl: null, mapMain: null, splW: null, splBuf: null, td: null,
     splNode: null, splModule: null, splPk: 0,
     genAn: null, mapGen: null, genGain: null, genEnv: null, genNode: null, genPlaying: false, genStartedAt: 0, sweepTimer: 0, sweepT0: 0, buffers: {}, deviceLabel: '', trackSettings: null };
 
@@ -118,9 +121,10 @@
     return ctx;
   }
 
-  async function enableMic() {
-    const ctx = ensureCtx(); if (!ctx) return;
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { toast('Microphone access needs HTTPS or localhost. Using the simulated signal.'); return; }
+  // auto: started by the app itself (launch, return from the background), so no "Microphone active" toast.
+  async function enableMic(auto) {
+    const ctx = ensureCtx(); if (!ctx) return false;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { toast('Microphone access needs HTTPS or localhost. Using the simulated signal.'); return false; }
     try {
       const audio = { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: { ideal: 1 } };
       if (S.deviceId) audio.deviceId = { exact: S.deviceId };
@@ -142,23 +146,59 @@
       const tr = stream.getAudioTracks()[0];
       A.deviceLabel = tr ? tr.label : '';
       A.trackSettings = tr && tr.getSettings ? tr.getSettings() : null;
-      if (tr) tr.addEventListener('ended', () => { setSource('sim'); toast('Microphone disconnected. Using the simulated signal.'); });
+      if (tr) tr.addEventListener('ended', () => { if (A.stream !== stream) return; setSource(IDLE); toast(NATIVE ? 'Microphone disconnected.' : 'Microphone disconnected. Using the simulated signal.'); });
       setSource('mic');
       resetAll();
       listDevices();
-      toast('Microphone active' + (A.deviceLabel ? ': ' + A.deviceLabel : '') + '.');
+      hideGate();
+      if (!auto) toast('Microphone active' + (A.deviceLabel ? ': ' + A.deviceLabel : '') + '.');
+      return true;
     } catch (err) {
+      setSource(IDLE);
+      if (NATIVE && err && err.name === 'NotAllowedError') { showGate('denied'); return false; }
       const why = err && err.name === 'NotAllowedError' ? 'permission was denied' : err && err.name === 'NotFoundError' ? 'no input device was found' : (err && err.message) || 'it could not be opened';
-      toast('Microphone unavailable: ' + why + '. Using the simulated signal.');
-      setSource('sim');
+      toast('Microphone unavailable: ' + why + (NATIVE ? '.' : '. Using the simulated signal.'));
+      return false;
     }
+  }
+  // Inside the app the microphone starts by itself: at launch (asking for permission first if iOS has not yet)
+  // and whenever the app comes back to the foreground. A tap is needed only if WebKit will not start audio without one.
+  let starting = null;
+  function startListening() { return starting || (starting = startListeningNow().catch(e => console.warn(e)).finally(() => { starting = null; })); }
+  async function startListeningNow() {
+    let st = NATIVE && NATIVE.micPermission ? await NATIVE.micPermission() : 'unknown';
+    if (st === 'prompt' && NATIVE.requestMic) st = await NATIVE.requestMic();
+    if (st === 'denied') { if (A.src === 'mic') disableMic(); showGate('denied'); return; }
+    if (A.src !== 'mic' && !(await enableMic(true))) return;
+    if (A.ctx.state !== 'running') await Promise.race([A.ctx.resume().catch(() => {}), new Promise(r => setTimeout(r, 600))]);
+    if (A.ctx.state === 'running') hideGate(); else showGate('start');
+  }
+  let gateMode = '';
+  function showGate(mode) {
+    gateMode = mode;
+    const g = $('#micGate'), denied = mode === 'denied';
+    g.classList.toggle('denied', denied);
+    $('#gateTitle').textContent = denied ? 'Microphone access is off' : 'Tap to start listening';
+    $('#gateText').textContent = denied
+      ? 'Pocket RTA needs the microphone to measure sound. Open Settings, turn on Microphone, then come back. Audio is analyzed on your device and never recorded.'
+      : "Pocket RTA measures sound with your iPhone's microphone. Audio is analyzed on your device and is never recorded or sent anywhere.";
+    $('#gateGo').textContent = denied ? (NATIVE && NATIVE.openSettings ? 'Open Settings' : 'Try again') : 'Start listening';
+    $('#gateAlt').hidden = !denied;
+    g.hidden = false;
+  }
+  function hideGate() { gateMode = ''; $('#micGate').hidden = true; }
+  function gateTap() {
+    if (gateMode === 'denied') { if (NATIVE && NATIVE.openSettings) NATIVE.openSettings(); else { hideGate(); enableMic(); } return; }
+    if (A.ctx) A.ctx.resume().catch(() => {});   // inside the tap, which WebKit accepts as permission to start audio
+    hideGate();
+    if (A.src !== 'mic') enableMic();
   }
   function disableMic(silent) {
     if (A.stream) A.stream.getTracks().forEach(t => t.stop());
     if (A.micNode) try { A.micNode.disconnect(); } catch (e) { /* already */ }
     if (A.splNode) { A.splNode.port.onmessage = null; try { A.splNode.disconnect(); } catch (e) { /* already */ } }
     A.stream = null; A.micNode = null; A.anMain = null; A.anSpl = null; A.splNode = null; A.splPk = 0;
-    if (!silent) { setSource('sim'); resetAll(); }
+    if (!silent) { setSource(IDLE); resetAll(); }
   }
   // The audio-thread meter. Resolves to null where AudioWorklet is missing or the module will not load.
   async function startSplMeter(ctx) {
@@ -315,7 +355,7 @@
 
   // ---------------- measurement state ----------------
   const RAW = new Float64Array(NF);
-  const R = { avg: new Float64Array(NF), sum: new Float64Array(NF), sumT: 0, init: false, disp: new Float64Array(130), peak: new Float64Array(130).fill(-300), frozen: false,
+  const R = { avg: new Float64Array(NF), sum: new Float64Array(NF), sumT: 0, init: false, disp: new Float64Array(130).fill(-300), peak: new Float64Array(130).fill(-300), frozen: false,
     spec: new Float64Array(NF), rowAcc: new Float64Array(NF), rowT: 0, specPaused: false };
   const TAU = { fast: 0.125, slow: 1.0 };
   const W3 = ['Z', 'A', 'C'], T2 = ['fast', 'slow'];
@@ -744,7 +784,6 @@
   // Locking applies only where purchases exist: inside the native app (which defines window.PocketRTANative before this script
   // loads) or when forced with ?gate=1. A browser build cannot enforce a paywall, so it stays fully unlocked.
   // Native bridge: { buyPro(): Promise<boolean>, restorePro(): Promise<boolean>, isPro(): Promise<boolean>, price?: string }
-  const NATIVE = window.PocketRTANative || null;
   const GATED = !!NATIVE || Q.get('gate') === '1';
   const PRO_TABS = ['spectro', 'gen'], PRO_RES = [0, 6, 12];   // res 0 is GEQ Assist
   const isPro = () => !GATED || S.pro === true;
@@ -781,15 +820,17 @@
 
   function setSource(src) {
     A.src = src;
-    const chip = $('#srcChip'); chip.classList.toggle('mic', src === 'mic');
-    $('#srcLabel').textContent = src === 'mic' ? 'MIC' : 'SIM';
-    $('#micToggle').textContent = src === 'mic' ? 'Use simulated signal' : 'Use microphone';
+    const chip = $('#srcChip'); chip.classList.toggle('mic', src === 'mic'); chip.classList.toggle('off', src === 'off');
+    chip.setAttribute('aria-pressed', String(src === 'mic'));
+    chip.setAttribute('aria-label', src === 'mic' ? 'Microphone on. Tap to pause.' : src === 'off' ? 'Microphone off. Tap to listen.' : 'Simulated signal. Tap to use the microphone.');
+    $('#srcLabel').textContent = src === 'mic' ? (NATIVE ? 'MIC ON' : 'MIC') : src === 'off' ? 'MIC OFF' : 'SIM';
+    $('#micToggle').textContent = src === 'mic' ? (NATIVE ? 'Pause microphone' : 'Use simulated signal') : (NATIVE ? 'Start microphone' : 'Use microphone');
     $('#micToggle').classList.toggle('accent', src !== 'mic');
     updateInputInfo();
   }
   function updateInputInfo() {
     const mic = A.src === 'mic';
-    $('#setSource').textContent = mic ? (A.deviceLabel || 'Microphone') : 'Simulated signal';
+    $('#setSource').textContent = mic ? (A.deviceLabel || 'Microphone') : A.src === 'off' ? 'Microphone off' : 'Simulated signal';
     $('#setRate').textContent = A.ctx ? (A.ctx.sampleRate / 1000).toFixed(1).replace(/\.0$/, '') + ' kHz' : '48 kHz (simulated)';
     const sr = A.ctx ? A.ctx.sampleRate : 48000;
     $('#setFFT').textContent = `8192-pt FFT · ${(8192 / sr * 1000).toFixed(0)} ms · Blackman`;
@@ -836,7 +877,7 @@
       st.textContent = 'Calibrated ' + d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
       sc.textContent = 'Calibrated'; sc.classList.add('ok');
     } else if (S.calOffset !== DEFAULTS.calOffset) { st.textContent = 'Manual offset'; sc.textContent = 'Manual offset'; sc.classList.remove('ok'); }
-    else { st.textContent = 'Uncalibrated (default offset)'; sc.textContent = A.src === 'mic' ? 'Uncalibrated' : 'Simulated input'; sc.classList.remove('ok'); }
+    else { st.textContent = 'Uncalibrated (default offset)'; sc.textContent = A.src === 'mic' ? 'Uncalibrated' : A.src === 'off' ? 'Microphone off' : 'Simulated input'; sc.classList.remove('ok'); }
   }
 
   // ---- per-frame text readouts (throttled for legibility) ----
@@ -856,7 +897,7 @@
     }
   }
   let lastText = 0;
-  const f1 = v => (v < -200 ? '--.-' : v.toFixed(1));
+  const f1 = v => (!(v >= -200) ? '--.-' : v.toFixed(1));
   function updateText(now) {
     // input meter
     const inDb = clamp(L.inPeak, -60, 0); $('#inFill').style.width = ((inDb + 60) / 60 * 100).toFixed(1) + '%';
@@ -918,7 +959,7 @@
     let dt = (now - last) / 1000; last = now;
     if (!(dt > 0)) dt = 1 / 60; if (dt > 0.2) dt = 0.2;
     try {
-      process(dt);
+      if (A.src !== 'off') process(dt);
       if (screen === 'rta') drawRTA(); else if (screen === 'spectro') drawSpec(); else if (screen === 'spl') drawSPLHist(); else if (screen === 'gen') drawGenSpec();
       updateText(now);
     } catch (err) { console.error(err); }
@@ -936,8 +977,10 @@
 
     $$('.seg, .seg-tiles').forEach(bindSeg); syncSegs();
     $$('.tabbar button').forEach(b => b.addEventListener('click', () => show(b.dataset.tab)));
-    $('#srcChip').addEventListener('click', () => (A.src === 'mic' ? disableMic() : enableMic()));
+    $('#srcChip').addEventListener('click', () => (A.src === 'mic' ? disableMic() : enableMic()));   // pause / resume
     $('#micToggle').addEventListener('click', () => (A.src === 'mic' ? disableMic() : enableMic()));
+    $('#micGate').addEventListener('click', e => { if (gateMode === 'start' || e.target.id === 'gateGo') gateTap(); });
+    $('#gateAlt').addEventListener('click', e => { e.stopPropagation(); hideGate(); });
     $('#freezeBtn').addEventListener('click', () => { R.frozen = !R.frozen; $('#freezeBtn').classList.toggle('on', R.frozen); $('#freezeBtn span').textContent = R.frozen ? 'Frozen' : 'Freeze'; });
     $('#peakResetBtn').addEventListener('click', resetPeaks);
     const lineBtn = $('#lineBtn'); lineBtn.setAttribute('aria-pressed', String(S.showLine));
@@ -966,7 +1009,14 @@
       else if (e.key === 'r' || e.key === 'R') resetPeaks();
       else if (e.key === 'm' || e.key === 'M') $('#srcChip').click();
     });
-    document.addEventListener('visibilitychange', () => { if (!document.hidden && A.ctx && A.ctx.state === 'suspended') A.ctx.resume().catch(() => {}); });
+    document.addEventListener('visibilitychange', () => {
+      if (AUTO_MIC) {   // in the app: let go of the microphone in the background, listen again on return
+        if (document.hidden) { if (A.src === 'mic') { disableMic(true); setSource('off'); } }
+        else startListening();
+        return;
+      }
+      if (!document.hidden && A.ctx && A.ctx.state === 'suspended') A.ctx.resume().catch(() => {});
+    });
     if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) navigator.mediaDevices.addEventListener('devicechange', listDevices);
 
     // screenshot / demo parameters
@@ -974,7 +1024,7 @@
     if (!isPro() && PRO_RES.includes(S.res)) S.res = 3;
     if (!isPro() && PRO_TABS.includes(screen)) screen = 'rta';
     syncSegs(); $('#lineBtn').setAttribute('aria-pressed', String(S.showLine));
-    setSource('sim'); uiGen(); uiCal(); uiPro(); show(screen);
+    setSource(IDLE); uiGen(); uiCal(); uiPro(); show(screen);
     $('#proSheetBuy').addEventListener('click', buyPro); $('#proBuyBtn').addEventListener('click', () => openPro(null));
     $('#proSheetRestore').addEventListener('click', restorePro); $('#proRestoreBtn').addEventListener('click', restorePro);
     $('#proSheetClose').addEventListener('click', closePro); $('#proSheet').addEventListener('click', e => { if (e.target.id === 'proSheet') closePro(); });
@@ -983,7 +1033,8 @@
     const warm = Number(Q.get('prewarm') || 0);
     if (Q.get('play') === '1' && isPro()) genStart();
     if (warm > 0) { for (let t = 0; t < warm; t += 1 / 60) process(1 / 60); if (Q.has('freeze')) $('#freezeBtn').click(); }
-    if (Q.get('mic') === '1') enableMic();
+    if (AUTO_MIC) startListening();
+    else if (Q.get('mic') === '1') enableMic();
     requestAnimationFrame(t => { last = t; requestAnimationFrame(frame); });
   }
   window.PocketRTA = { S, A, R, L, G, BANDS, isPro, show, enableMic, genStart, genStop, resetAll };

@@ -143,6 +143,9 @@ const PRO_CONTROLS = ['[data-key=res] [data-v="1"]', '[data-key=res] [data-v="6"
   p = await open(STUB({ buy: "throw new Error('store down');" }));
   await p.click('#freezeBtn'); await p.click('#proSheetBuy'); await p.waitForTimeout(200);
   ok('failed: stays locked, says it did not go through, no crash', !(await pro(p)) && /didn’t go through/.test(await p.textContent('#proMsg')) && p.errs.length === 0, p.errs.join('|'));
+  p = await open(STUB({ price: null, buy: "throw new Error('The product is not available.');" }));
+  await p.click('#freezeBtn'); await p.click('#proSheetBuy'); await p.waitForTimeout(200);
+  ok('product not set up in the store: says Pro is not available, not a connection problem', !(await pro(p)) && /isn’t available from the App Store/.test(await p.textContent('#proMsg')));
   // a purchase made outside the app (another device) arrives while the app is open
   p = await open(STUB());
   await p.evaluate(() => __entitle(true)); await p.waitForTimeout(150);

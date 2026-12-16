@@ -1038,7 +1038,12 @@
       proMsg(st.status === 'pending' ? 'Waiting for approval. Pro unlocks as soon as the purchase is approved.'
         : st.status === 'cancelled' ? 'Purchase cancelled. You weren’t charged.'
         : 'The purchase didn’t complete. You weren’t charged.');
-    } catch (e) { proBusy = false; proMsg('The purchase didn’t go through, and you weren’t charged. Check your connection and try again.'); }
+    } catch (e) {
+      proBusy = false;
+      // the store answered but has no such product (not set up in App Store Connect yet, or not for sale in this region)
+      proMsg(/not available/i.test((e && e.message) || '') ? 'Pro isn’t available from the App Store right now. You weren’t charged. Try again later.'
+        : 'The purchase didn’t go through, and you weren’t charged. Check your connection and try again.');
+    }
     finally { proBusy = false; uiPro(); }
   }
   async function restorePro() {

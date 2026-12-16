@@ -12,8 +12,15 @@ async function svgToPng(src, out, w, h) {
 }
 (async () => {
   const ios = [1024, 180, 167, 152, 120, 87, 80, 76, 58, 40, 29];
-  for (const s of ios) await svgToPng('icon/pocket-rta-icon.svg', `icon/ios/icon-${s}.png`, s, s);
-  await svgToPng('icon/pocket-rta-icon.svg', 'icon/pocket-rta-icon-1024-appstore.png', 1024, 1024);
+  // The iOS app icon comes from the final chrome artwork (a 1024 RGB PNG, no alpha), not the SVG master.
+  const chrome = A('icon/pocket-rta-icon-1024-chrome.png');
+  for (const s of ios) {
+    if (s === 1024) fs.copyFileSync(chrome, A('icon/ios/icon-1024.png'));
+    else await png(sharp(chrome).resize(s, s, { kernel: 'lanczos3' })).toFile(A(`icon/ios/icon-${s}.png`));
+    console.log(`icon/ios/icon-${s}.png`);
+  }
+  fs.copyFileSync(chrome, A('icon/pocket-rta-icon-1024-appstore.png'));
+  fs.copyFileSync(chrome, path.join(ROOT, 'ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png'));
   await svgToPng('icon/pocket-rta-icon.svg', 'icon/android/playstore-icon-512.png', 512, 512);
   await svgToPng('icon/pocket-rta-icon-rounded.svg', 'icon/web/icon-192.png', 192, 192);
   await svgToPng('icon/pocket-rta-icon-rounded.svg', 'icon/web/icon-512.png', 512, 512);

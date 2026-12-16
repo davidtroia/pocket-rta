@@ -14,8 +14,13 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-latest
+    runs-on: xcode-27   # the same Xcode 27 / iOS 27 SDK image TestFlight uploads are built on
     steps:
+      - name: Use the newest Xcode 27
+        run: |
+          x=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | grep -viE 'beta|_rc' | sort -V | tail -1)
+          [ -n "$x" ] && sudo xcode-select -s "$x/Contents/Developer" || echo "::warning::No Xcode 27 here: $(ls -d /Applications/Xcode*.app | xargs -n1 basename | tr '\n' ' ')"
+          xcodebuild -version
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:

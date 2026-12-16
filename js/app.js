@@ -99,7 +99,7 @@
   // SPL comes from an AudioWorklet (js/spl-worklet.js) that meters every sample; the 2048-point analyser (anSpl) is only a
   // fallback for engines without AudioWorklet, where readings depend on the frame rate.
   const A = { ctx: null, src: 'sim', stream: null, micNode: null, anMain: null, anSpl: null, mapMain: null, splW: null, splBuf: null, td: null,
-    splNode: null, splModule: null, splPk: 0,
+    splNode: null, splModule: null, splPk: 0, splWait: 0, starting: null, paused: false, gate: null,
     genAn: null, mapGen: null, genGain: null, genEnv: null, genNode: null, genPlaying: false, genStartedAt: 0, sweepTimer: 0, sweepT0: 0, buffers: {}, deviceLabel: '', trackSettings: null };
 
   function ensureCtx() {
@@ -108,6 +108,11 @@
     if (!AC) { toast('Web Audio is not available in this browser.'); return null; }
     A.ctx = new AC({ latencyHint: 'interactive' });
     const ctx = A.ctx;
+    // WebKit moves the context to 'interrupted' (or 'suspended') when iOS takes the audio away; take it back when allowed.
+    ctx.addEventListener('statechange', () => {
+      if (ctx.state === 'running' || document.hidden || A.src !== 'mic' || !NATIVE_MIC) return;
+      setTimeout(() => { if (ctx.state !== 'running' && !document.hidden && A.src === 'mic') { disableMic(true); setSource('off'); autoListen(); } }, 800);
+    });
     A.genAn = ctx.createAnalyser(); A.genAn.fftSize = 8192; A.genAn.smoothingTimeConstant = 0;
     A.genAn.minDecibels = -160; A.genAn.maxDecibels = 0;
     A.mapGen = buildMap(8192, ctx.sampleRate);
@@ -118,14 +123,25 @@
     return ctx;
   }
 
-  async function enableMic() {
+  // In the iOS app the microphone starts on its own and a stopped mic shows as PAUSED ('off'); in a browser it falls back
+  // to the simulated signal ('sim').
+  const NATIVE_MIC = !!(window.PocketRTANative && window.PocketRTANative.micPermission);
+  const IDLE = NATIVE_MIC ? 'off' : 'sim';
+  async function enableMic(quiet) {
     const ctx = ensureCtx(); if (!ctx) return;
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { toast('Microphone access needs HTTPS or localhost. Using the simulated signal.'); return; }
+    if (A.starting) return A.starting;
+    A.starting = openMic(ctx, quiet === true).finally(() => { A.starting = null; });
+    return A.starting;
+  }
+  async function openMic(ctx, quiet) {
     try {
       const audio = { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: { ideal: 1 } };
       if (S.deviceId) audio.deviceId = { exact: S.deviceId };
       if (NATIVE && NATIVE.prepareAudio) await NATIVE.prepareAudio();   // measurement mode, loudspeaker output
       const stream = await navigator.mediaDevices.getUserMedia({ audio });
+      // The app went to the background, or the user paused, while the mic was opening: don't keep it.
+      if (NATIVE_MIC && (document.hidden || A.paused)) { stream.getTracks().forEach(t => t.stop()); return false; }
       if (NATIVE && NATIVE.prepareAudio) await NATIVE.prepareAudio();   // WebKit can change the session when capture starts
       disableMic(true);
       A.stream = stream;
@@ -142,23 +158,90 @@
       const tr = stream.getAudioTracks()[0];
       A.deviceLabel = tr ? tr.label : '';
       A.trackSettings = tr && tr.getSettings ? tr.getSettings() : null;
-      if (tr) tr.addEventListener('ended', () => { setSource('sim'); toast('Microphone disconnected. Using the simulated signal.'); });
+      if (tr) tr.addEventListener('ended', () => {
+        if (A.stream !== stream) return;   // an old stream we already replaced
+        disableMic(true); setSource(IDLE);
+        if (NATIVE_MIC) { if (!document.hidden && !A.paused) setTimeout(autoListen, 600); }   // e.g. a call took the mic: take it back
+        else toast('Microphone disconnected. Using the simulated signal.');
+      });
+      // A stream iOS silences (another app took the audio) does not always end: if it stays mute while the app is on
+      // screen, open a fresh one.
+      if (tr && NATIVE_MIC) tr.addEventListener('mute', () => setTimeout(() => {
+        if (A.stream === stream && tr.muted && !document.hidden && !A.paused) { disableMic(true); setSource('off'); autoListen(); }
+      }, 1500));
+      // WebKit can leave the context suspended or interrupted when capture starts or the app returns to the foreground.
+      // resume() stays pending until a tap where audio needs a gesture, so wait only briefly; autoListen then asks for the tap.
+      if (ctx.state !== 'running') await Promise.race([ctx.resume().catch(() => {}), new Promise(r => setTimeout(r, 700))]);
       setSource('mic');
       resetAll();
       listDevices();
-      toast('Microphone active' + (A.deviceLabel ? ': ' + A.deviceLabel : '') + '.');
+      if (!quiet) toast('Microphone active' + (A.deviceLabel ? ': ' + A.deviceLabel : '') + '.');
+      return true;
     } catch (err) {
-      const why = err && err.name === 'NotAllowedError' ? 'permission was denied' : err && err.name === 'NotFoundError' ? 'no input device was found' : (err && err.message) || 'it could not be opened';
-      toast('Microphone unavailable: ' + why + '. Using the simulated signal.');
-      setSource('sim');
+      const denied = err && (err.name === 'NotAllowedError' || err.name === 'SecurityError');
+      const why = denied ? 'permission was denied' : err && err.name === 'NotFoundError' ? 'no input device was found' : (err && err.message) || 'it could not be opened';
+      setSource(IDLE);
+      if (NATIVE_MIC) showGate(denied ? 'denied' : 'error', 'The microphone could not start: ' + why + '.');
+      else toast('Microphone unavailable: ' + why + '. Using the simulated signal.');
+      return false;
     }
   }
   function disableMic(silent) {
     if (A.stream) A.stream.getTracks().forEach(t => t.stop());
     if (A.micNode) try { A.micNode.disconnect(); } catch (e) { /* already */ }
     if (A.splNode) { A.splNode.port.onmessage = null; try { A.splNode.disconnect(); } catch (e) { /* already */ } }
-    A.stream = null; A.micNode = null; A.anMain = null; A.anSpl = null; A.splNode = null; A.splPk = 0;
-    if (!silent) { setSource('sim'); resetAll(); }
+    A.stream = null; A.micNode = null; A.anMain = null; A.anSpl = null; A.splNode = null; A.splPk = 0; A.splWait = 0;
+    if (!silent) { setSource(IDLE); resetAll(); }
+  }
+  // The worklet meter reports about every 20 ms. If it goes quiet while audio is running (an engine that loads the
+  // module but never runs it), switch this stream to the per-frame analyser meter so the SPL readout never freezes.
+  function useAnalyserSpl() {
+    if (!A.micNode || !A.ctx) return;
+    if (A.splNode) { A.splNode.port.onmessage = null; try { A.micNode.disconnect(A.splNode); } catch (e) { /* already */ } try { A.splNode.disconnect(); } catch (e) { /* already */ } }
+    A.splNode = null; A.splWait = 0;
+    A.anSpl = A.ctx.createAnalyser(); A.anSpl.fftSize = 2048; A.anSpl.smoothingTimeConstant = 0; A.anSpl.minDecibels = -160; A.anSpl.maxDecibels = 0;
+    A.micNode.connect(A.anSpl); buildSplWeights(A.ctx.sampleRate);
+    L.init = false;
+    console.warn('SPL worklet sent no readings; metering per frame instead.');
+  }
+
+  // ---- automatic listening (iOS app) ----
+  // Starts the microphone with no tap where iOS allows it: asks for permission on first launch, then listens every time
+  // the app opens or returns to the foreground, unless the user paused it with the input button.
+  async function autoListen() {
+    if (!NATIVE_MIC || A.paused || document.hidden) return;
+    let st = await NATIVE.micPermission();
+    if (st === 'undetermined') st = await NATIVE.requestMic();   // the system prompt, shown straight away on first launch
+    if (A.paused || document.hidden) return;
+    if (st === 'denied') { disableMic(true); setSource('off'); showGate('denied'); return; }
+    if (A.src === 'mic' && A.stream && A.ctx && A.ctx.state === 'running') { hideGate(); return; }
+    const ok = await enableMic(true);
+    if (!ok) return;
+    if (A.ctx.state !== 'running') showGate('tap');   // iOS wants a tap before audio may run
+    else hideGate();
+  }
+  function pauseListening() { A.paused = true; disableMic(true); setSource(IDLE); L.inPeak = -100; hideGate(); }
+  function resumeListening() { A.paused = false; hideGate(); if (A.ctx && A.ctx.state !== 'running') A.ctx.resume().catch(() => {}); return autoListen(); }
+  const GATE = {
+    tap: { title: 'Tap to start listening', text: 'Pocket RTA needs one tap before iOS lets it use the microphone.', btn: 'Start listening', alt: false },
+    denied: { title: 'Microphone access is off', text: 'Pocket RTA can’t measure anything without the microphone. In Settings, turn on Microphone for Pocket RTA, then come back.', btn: 'Open Settings', alt: true },
+    error: { title: 'The microphone didn’t start', text: '', btn: 'Try again', alt: true },
+  };
+  function showGate(kind, detail) {
+    const g = GATE[kind]; A.gate = kind;
+    $('#gateTitle').textContent = g.title;
+    $('#gateText').textContent = kind === 'error' ? (detail || 'Something else may be using it.') : g.text;
+    $('#gateBtn').textContent = g.btn;
+    $('#gateAlt').hidden = !g.alt;
+    $('#micGate').dataset.kind = kind;
+    $('#micGate').hidden = false;
+  }
+  function hideGate() { A.gate = null; $('#micGate').hidden = true; }
+  function gateAction() {
+    if (A.gate === 'denied') { NATIVE.openSettings(); return; }   // listening starts when the app comes back
+    // A tap is a user gesture, so the audio context may start now.
+    if (A.ctx && A.ctx.state !== 'running') A.ctx.resume().catch(() => {});
+    hideGate(); resumeListening();
   }
   // The audio-thread meter. Resolves to null where AudioWorklet is missing or the module will not load.
   async function startSplMeter(ctx) {
@@ -386,6 +469,7 @@
   // samples covered, input peak]. Max, min and Leq accumulate here, so the result is the same however often frames draw.
   function splReport(r, fs) {
     if (A.src !== 'mic' || !A.splNode) return;
+    A.splWait = 0;
     const cal = dbToP(S.calOffset), n = r[21], dt = n / fs;
     if (!L.init) { for (const w of W3) for (const t of T2) { L.max[w + t] = -300; L.min[w + t] = 300; } L.init = true; }
     L.T += dt;
@@ -404,6 +488,8 @@
   function process(dt) {
     const cal = dbToP(S.calOffset);
     let pZ, pA, pC;
+    if (A.src === 'off') { L.inPeak = Math.max(-100, L.inPeak - 30 * dt); return; }   // paused: the displays hold
+    if (A.src === 'mic' && A.splNode && A.ctx && A.ctx.state === 'running' && (A.splWait += dt) > 2) useAnalyserSpl();
     const worklet = A.src === 'mic' && A.splNode;   // SPL, Leq and calibration are then fed by splReport()
     if (worklet && A.anMain) {
       analyserToFine(A.anMain, A.mapMain, RAW, 1);
@@ -781,10 +867,14 @@
 
   function setSource(src) {
     A.src = src;
-    const chip = $('#srcChip'); chip.classList.toggle('mic', src === 'mic');
-    $('#srcLabel').textContent = src === 'mic' ? 'MIC' : 'SIM';
-    $('#micToggle').textContent = src === 'mic' ? 'Use simulated signal' : 'Use microphone';
-    $('#micToggle').classList.toggle('accent', src !== 'mic');
+    const chip = $('#srcChip'), on = src === 'mic';
+    chip.classList.toggle('mic', on); chip.classList.toggle('off', src === 'off');
+    // In the app the input button is pause/resume: LIVE while listening, PAUSED otherwise.
+    $('#srcLabel').textContent = NATIVE_MIC ? (on ? 'LIVE' : src === 'sim' ? 'SIM' : 'PAUSED') : on ? 'MIC' : 'SIM';
+    chip.setAttribute('aria-pressed', String(on));
+    chip.setAttribute('aria-label', NATIVE_MIC ? (on ? 'Listening. Tap to pause the microphone' : 'Paused. Tap to start listening') : 'Input source');
+    $('#micToggle').textContent = NATIVE_MIC ? (on ? 'Pause microphone' : 'Start listening') : on ? 'Use simulated signal' : 'Use microphone';
+    $('#micToggle').classList.toggle('accent', !on);
     updateInputInfo();
   }
   function updateInputInfo() {
@@ -936,8 +1026,12 @@
 
     $$('.seg, .seg-tiles').forEach(bindSeg); syncSegs();
     $$('.tabbar button').forEach(b => b.addEventListener('click', () => show(b.dataset.tab)));
-    $('#srcChip').addEventListener('click', () => (A.src === 'mic' ? disableMic() : enableMic()));
-    $('#micToggle').addEventListener('click', () => (A.src === 'mic' ? disableMic() : enableMic()));
+    const toggleInput = () => (NATIVE_MIC ? (A.src === 'mic' ? pauseListening() : resumeListening()) : A.src === 'mic' ? disableMic() : enableMic());
+    $('#srcChip').addEventListener('click', toggleInput);
+    $('#micToggle').addEventListener('click', toggleInput);
+    $('#gateBtn').addEventListener('click', gateAction);
+    $('#micGate').addEventListener('click', e => { if (e.target.id === 'micGate' && A.gate === 'tap') gateAction(); });
+    $('#gateAlt').addEventListener('click', () => { pauseListening(); setSource('sim'); });
     $('#freezeBtn').addEventListener('click', () => { R.frozen = !R.frozen; $('#freezeBtn').classList.toggle('on', R.frozen); $('#freezeBtn span').textContent = R.frozen ? 'Frozen' : 'Freeze'; });
     $('#peakResetBtn').addEventListener('click', resetPeaks);
     const lineBtn = $('#lineBtn'); lineBtn.setAttribute('aria-pressed', String(S.showLine));
@@ -966,7 +1060,19 @@
       else if (e.key === 'r' || e.key === 'R') resetPeaks();
       else if (e.key === 'm' || e.key === 'M') $('#srcChip').click();
     });
-    document.addEventListener('visibilitychange', () => { if (!document.hidden && A.ctx && A.ctx.state === 'suspended') A.ctx.resume().catch(() => {}); });
+    // Leaving and coming back. iOS hands the web view a dead capture stream after another app has had the screen or the
+    // audio, so the app lets go of the microphone when it leaves and opens a fresh one when it comes back. Every signal iOS
+    // gives is used: page visibility, the app's pause/resume, audio interruptions (calls, Siri, alarms) and a stream gone mute.
+    const toBackground = () => { if (NATIVE_MIC && A.src === 'mic') { disableMic(true); setSource('off'); } };
+    const toForeground = () => {
+      if (document.hidden) return;
+      if (A.ctx && A.ctx.state !== 'running') A.ctx.resume().catch(() => {});
+      if (NATIVE_MIC) autoListen();
+    };
+    document.addEventListener('visibilitychange', () => (document.hidden ? toBackground() : toForeground()));
+    document.addEventListener('pause', toBackground);
+    document.addEventListener('resume', () => setTimeout(toForeground, 250));
+    if (NATIVE_MIC && NATIVE.onInterruption) NATIVE.onInterruption(st => (st === 'began' ? toBackground() : setTimeout(toForeground, 250)));
     if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) navigator.mediaDevices.addEventListener('devicechange', listDevices);
 
     // screenshot / demo parameters
@@ -984,8 +1090,9 @@
     if (Q.get('play') === '1' && isPro()) genStart();
     if (warm > 0) { for (let t = 0; t < warm; t += 1 / 60) process(1 / 60); if (Q.has('freeze')) $('#freezeBtn').click(); }
     if (Q.get('mic') === '1') enableMic();
+    if (NATIVE_MIC) { setSource('off'); autoListen(); }   // the app opens straight into a live reading
     requestAnimationFrame(t => { last = t; requestAnimationFrame(frame); });
   }
-  window.PocketRTA = { S, A, R, L, G, BANDS, isPro, show, enableMic, genStart, genStop, resetAll };
+  window.PocketRTA = { S, A, R, L, G, BANDS, isPro, show, enableMic, genStart, genStop, resetAll, pauseListening, resumeListening, autoListen };
   init();
 })();

@@ -5,8 +5,8 @@ name: iOS simulator check
 # console lines start with [PocketRTA]; Capacitor forwards them to the app's standard output in Debug builds.
 on:
   workflow_dispatch:
-  push:
-    branches: ['claude/same-everywhere']
+  pull_request:
+    branches: [main]
     paths: ['ios/**', 'js/**', 'index.html', 'capacitor.config.json', '.github/workflows/sim-check.yml']
 
 permissions:

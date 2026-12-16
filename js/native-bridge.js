@@ -12,12 +12,20 @@
       : m === 'addListener' ? (ev, cb) => C.addListener(name, ev, cb)
       : opts => C.nativePromise(name, String(m), opts || {})),
   }));
-  const Pro = plugin('Pro'), Audio = plugin('AudioSession');
+  const Pro = plugin('Pro'), Audio = plugin('AudioSession'), Share = plugin('Share');
+  const toB64 = async f => { const b = new Uint8Array(await f.arrayBuffer()); let s = ''; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000)); return btoa(s); };
   const N = {
     price: undefined,                                    // the store's localized price, filled in once loaded
     isPro: async () => !!(await Pro.isPro()).pro,
-    buyPro: async () => !!(await Pro.buy()).pro,
+    // { pro, status }: status is 'purchased', 'cancelled', 'pending', 'unverified' or 'failed'; throws if the store fails
+    buyPro: async () => { const r = await Pro.buy(); return { pro: !!(r && r.pro), status: (r && r.status) || (r && r.pro ? 'purchased' : 'cancelled') }; },
     restorePro: async () => !!(await Pro.restore()).pro,
+    // the App Store's localized price for Pro, or undefined if the store can't be reached
+    getPrice: async () => { try { const r = await Pro.getProduct(); if (r && r.price) N.price = r.price; } catch (e) { /* offline */ } return N.price; },
+    // the iOS share sheet for exported files (File objects)
+    shareFiles: async files => (await Share.share({ files: await Promise.all(files.map(async f => ({ name: f.name, data: await toB64(f) }))) })).completed,
+    // called when a purchase or refund happens outside the app (Ask to Buy approval, another device)
+    onEntitlement: cb => { try { Pro.addListener('entitlement', d => cb(!!(d && d.pro))); } catch (e) { /* older shell */ } },
     prepareAudio: async () => { try { await Audio.prepare(); } catch (e) { /* carry on with the default session */ } },
     // Microphone permission: 'granted', 'denied' or 'undetermined'. requestMic shows the system prompt the first time.
     micPermission: async () => { try { return (await Audio.micPermission()).state; } catch (e) { return 'undetermined'; } },
@@ -26,6 +34,6 @@
     // Calls, Siri and alarms interrupt the audio session: cb('began') then cb('ended').
     onInterruption: cb => { try { Audio.addListener('interruption', d => cb(d && d.state)); } catch (e) { /* older shell */ } },
   };
-  Pro.getProduct().then(r => { if (r && r.price) N.price = r.price; }).catch(() => {});
+  N.getPrice();
   window.PocketRTANative = N;
 })();

@@ -6,5 +6,6 @@ class MainViewController: CAPBridgeViewController {
     override func capacitorDidLoad() {
         bridge?.registerPluginInstance(ProPlugin())
         bridge?.registerPluginInstance(AudioSessionPlugin())
+        bridge?.registerPluginInstance(SharePlugin())
     }
 }

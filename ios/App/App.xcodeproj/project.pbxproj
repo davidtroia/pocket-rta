@@ -10,6 +10,7 @@
 		2FAD9763203C412B000D30F8 /* config.xml in Resources */ = {isa = PBXBuildFile; fileRef = 2FAD9762203C412B000D30F8 /* config.xml */; };
 		4D22ABE92AF431CB00220026 /* CapApp-SPM in Frameworks */ = {isa = PBXBuildFile; productRef = 4D22ABE82AF431CB00220026 /* CapApp-SPM */; };
 		4F4F7A93CE0C5B1716C7DBA1 /* AudioSessionPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5B46E217A79B8B8F3353E59 /* AudioSessionPlugin.swift */; };
+		7C2E9A41D3B85F06A1C4E2F7 /* SharePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E5B13C7A20F4D68B3E1A5C9 /* SharePlugin.swift */; };
 		50379B232058CBB4000EE86E /* capacitor.config.json in Resources */ = {isa = PBXBuildFile; fileRef = 50379B222058CBB4000EE86E /* capacitor.config.json */; };
 		504EC3081FED79650016851F /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 504EC3071FED79650016851F /* AppDelegate.swift */; };
 		504EC30D1FED79650016851F /* Main.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 504EC30B1FED79650016851F /* Main.storyboard */; };
@@ -36,6 +37,7 @@
 		AF14336820D79D2DFBE743B2 /* ProPlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ProPlugin.swift; sourceTree = "<group>"; };
 		CCE68B2C9F94DF2C0F599840 /* MainViewController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MainViewController.swift; sourceTree = "<group>"; };
 		D5B46E217A79B8B8F3353E59 /* AudioSessionPlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AudioSessionPlugin.swift; sourceTree = "<group>"; };
+		9E5B13C7A20F4D68B3E1A5C9 /* SharePlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SharePlugin.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -82,6 +84,7 @@
 				CCE68B2C9F94DF2C0F599840 /* MainViewController.swift */,
 				AF14336820D79D2DFBE743B2 /* ProPlugin.swift */,
 				D5B46E217A79B8B8F3353E59 /* AudioSessionPlugin.swift */,
+				9E5B13C7A20F4D68B3E1A5C9 /* SharePlugin.swift */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -172,6 +175,7 @@
 				BE3663CAC660C400621CF128 /* MainViewController.swift in Sources */,
 				710B32CFEA50973EF3905394 /* ProPlugin.swift in Sources */,
 				4F4F7A93CE0C5B1716C7DBA1 /* AudioSessionPlugin.swift in Sources */,
+				7C2E9A41D3B85F06A1C4E2F7 /* SharePlugin.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

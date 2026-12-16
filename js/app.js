@@ -810,6 +810,44 @@
       chip.append(f, c); body.appendChild(chip);
     }
   }
+  // ---- Export for Smaart ----
+  // Writes the RTA as it is on screen (each band's level in dB SPL with the current weighting, averaging and
+  // calibration; the frozen trace when frozen) as a Smaart spectrum target curve (.crv). Rational Acoustics' format:
+  // four header lines (Line, Color, Show, Band), a blank line, then one "frequency<TAB>dB" row per band.
+  // Import it in Smaart v9 with Options > Target Curves > Import (Spectrum tab).
+  const SMAART_BAND = { 0: 3, 1: 1, 3: 3, 6: 6, 12: 12 };   // GEQ view uses the 1/3-octave bands
+  function smaartCurve() {
+    const bands = curBands(), res = S.res === 0 ? 3 : S.res, rows = [];   // GEQ view: its 1/3-octave bands
+    for (let b = 0; b < bands.length; b++) {
+      const db = R.disp[b];
+      if (!(db > -200)) continue;
+      const f = res <= 3 ? bands[b].nominal : Math.round(bands[b].fc * 10) / 10;
+      rows.push(f + '\t' + db.toFixed(1));
+    }
+    return { band: SMAART_BAND[S.res] || 3, rows };
+  }
+  function smaartFile() {
+    const c = smaartCurve();
+    return 'Line: 2\nColor: FF2AA9E0\nShow: 1\nBand: ' + c.band + '\n\n' + c.rows.join('\n') + '\n';
+  }
+  const stamp = () => { const d = new Date(), z = n => String(n).padStart(2, '0'); return d.getFullYear() + z(d.getMonth() + 1) + z(d.getDate()) + '-' + z(d.getHours()) + z(d.getMinutes()) + z(d.getSeconds()); };
+  async function exportSmaart() {
+    const c = smaartCurve();
+    if (c.rows.length < 2) { toast('Nothing to export yet. Let the RTA run for a moment first.'); return; }
+    const name = 'PocketRTA-' + stamp() + '.crv', text = smaartFile();
+    const C = window.Capacitor;
+    try {
+      if (C && C.isNativePlatform && C.isNativePlatform() && typeof C.nativePromise === 'function') {   // the iPhone share sheet
+        await C.nativePromise('Share', 'share', { files: [{ name, data: btoa(unescape(encodeURIComponent(text))) }] });
+        return;
+      }
+      const file = typeof File === 'function' ? new File([text], name, { type: 'text/plain' }) : null;
+      if (file && navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: 'Pocket RTA for Smaart' }); return; }
+      const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' })); a.download = name;
+      document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+      toast('Saved ' + name + '. In Smaart: Options > Target Curves > Import.');
+    } catch (e) { if (!e || e.name !== 'AbortError') toast('Could not export: ' + ((e && e.message) || 'unknown error')); }
+  }
   let lastText = 0;
   const f1 = v => (v < -200 ? '--.-' : v.toFixed(1));
   function updateText(now) {
@@ -895,6 +933,7 @@
     $('#micToggle').addEventListener('click', () => (A.src === 'mic' ? disableMic() : enableMic()));
     $('#freezeBtn').addEventListener('click', () => { R.frozen = !R.frozen; $('#freezeBtn').classList.toggle('on', R.frozen); $('#freezeBtn span').textContent = R.frozen ? 'Frozen' : 'Freeze'; });
     $('#peakResetBtn').addEventListener('click', resetPeaks);
+    $('#smaartBtn').addEventListener('click', exportSmaart);
     const lineBtn = $('#lineBtn'); lineBtn.setAttribute('aria-pressed', String(S.showLine));
     lineBtn.addEventListener('click', () => { S.showLine = !S.showLine; save(); lineBtn.setAttribute('aria-pressed', String(S.showLine)); });
     $('#splReset').addEventListener('click', resetSPL);
@@ -941,6 +980,6 @@
     if (Q.get('mic') === '1') enableMic();
     requestAnimationFrame(t => { last = t; requestAnimationFrame(frame); });
   }
-  window.PocketRTA = { S, A, R, L, G, BANDS, isPro, show, enableMic, genStart, genStop, resetAll };
+  window.PocketRTA = { smaartFile, S, A, R, L, G, BANDS, isPro, show, enableMic, genStart, genStop, resetAll };
   init();
 })();

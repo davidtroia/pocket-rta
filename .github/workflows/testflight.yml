@@ -155,6 +155,19 @@ jobs:
           if not apps:
               sys.exit(f"::error::No app in App Store Connect uses the bundle ID {BUNDLE}. Create it: App Store Connect > Apps > + > New App, platform iOS, and pick {BUNDLE} as the Bundle ID.")
           print(f"App Store Connect app found: {apps[0]['attributes']['name']} ({BUNDLE})")
+          # The Pro in-app purchase must exist for Buy and Restore to work, in TestFlight (sandbox) and in the store.
+          IAP = BUNDLE + ".pro"
+          code, body = get(f"/v1/apps/{apps[0]['id']}/inAppPurchasesV2?filter[productId]={IAP}&fields[inAppPurchases]=productId,name,state,inAppPurchaseType")
+          iaps = body.get("data", []) if code == 200 else []
+          if not iaps:
+              print(f"::warning::No in-app purchase {IAP} in App Store Connect{'' if code == 200 else f' (API {code})'}. Buy and Restore cannot work until it exists: App Store Connect > Pocket RTA > In-App Purchases > + > Non-Consumable, Product ID {IAP}.")
+          else:
+              a = iaps[0]["attributes"]
+              print(f"In-app purchase found: {a.get('name')} ({a.get('productId')}), {a.get('inAppPurchaseType')}, state {a.get('state')}")
+              if a.get("inAppPurchaseType") != "NON_CONSUMABLE":
+                  print(f"::warning::{IAP} is {a.get('inAppPurchaseType')}, but the app expects a non-consumable.")
+              if a.get("state") in ("MISSING_METADATA", "DEVELOPER_ACTION_NEEDED", "REJECTED", "REMOVED_FROM_SALE", "DEVELOPER_REMOVED_FROM_SALE"):
+                  print(f"::warning::{IAP} is {a.get('state')}. Fill in its price, display name and review screenshot in App Store Connect so purchases work.")
           PY
 
       - name: Archive

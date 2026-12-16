@@ -98,6 +98,11 @@ jobs:
                   print(f"::warning::{IAP} is {a.get('inAppPurchaseType')}, but the app expects a non-consumable.")
               if a.get("state") in ("MISSING_METADATA", "DEVELOPER_ACTION_NEEDED", "REJECTED", "REMOVED_FROM_SALE", "DEVELOPER_REMOVED_FROM_SALE"):
                   print(f"::warning::{IAP} is {a.get('state')}. Fill in its price, display name and review screenshot in App Store Connect so purchases work.")
+          # the latest uploaded builds and where Apple's processing stands
+          code, body = get(f"/v1/builds?filter[app]={apps[0]['id']}&sort=-uploadedDate&limit=3&fields[builds]=version,uploadedDate,processingState,expired,usesNonExemptEncryption")
+          for bld in body.get("data", []) if code == 200 else []:
+              a = bld["attributes"]
+              print(f"Build {a.get('version')}: uploaded {a.get('uploadedDate')}, processing {a.get('processingState')}, encryption declared {a.get('usesNonExemptEncryption')}, expired {a.get('expired')}")
           PY
 
       - name: Remove the key

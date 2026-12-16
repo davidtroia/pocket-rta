@@ -14,6 +14,7 @@ python3 -m http.server 8765
 
 - On a desktop the app appears inside a phone frame (390 × 844). On a phone it fills the screen. Add `?frame=0` or `?frame=1` to force either layout.
 - The app starts with a **simulated signal**: pink noise through a typical room response, with an occasional ringing tone. Tap **SIM** (top right) or Settings → *Use microphone* to switch to the live mic.
+- **In the iOS app the microphone starts on its own.** First launch asks for microphone permission straight away; after that the app opens, and comes back from the background, already listening. The input button (top right) is pause/resume: **LIVE** while listening, **PAUSED** when stopped. A pause you choose holds when you switch apps; a fresh launch always starts listening. If permission is off, a full-screen panel explains it with an **Open Settings** button. If iOS ever wants a tap before audio may run, a single full-screen **Tap to start listening** panel appears. The app lets go of the mic when it leaves the screen (another app, a call, Siri) and opens a fresh one when it returns, so you never need to restart it.
 - Desktop keys: `1`–`5` switch screens, `F` freeze, `R` reset peaks, `M` mic on/off. Touch or hover over the RTA or waterfall to read the frequency and level at the cursor.
 
 ## Screens
@@ -63,6 +64,8 @@ tools/                               scripts that rebuild every asset (see below
 Palette: teal `#1A8FC0` / `#2BB3E8`, steel blue `#6F86B8` and lavender `#A98BD0` / `#C3AEEA` come from the Balance Digital logos. Green `#3DDC84`, amber `#FFB020` and red `#FF4D4F` are used for metering. Fonts are Geist (UI and readouts), Geist Mono (labels) and Montserrat (wordmark), all SIL OFL (licences in `fonts/`; Inter stays only for the store-artwork templates).
 
 ## Rebuilding the assets
+
+The iOS app icon is the final chrome artwork, `assets/icon/pocket-rta-icon-1024-chrome.png` (1024 × 1024 RGB, no alpha). `tools/render-icons.js` makes every iOS size and the Xcode `AppIcon` from it; the SVG masters still drive the Android, web and marketing icons.
 
 Needs Node 18+ and `npm i playwright sharp opentype.js @fontsource/montserrat && npx playwright install chromium`.
 

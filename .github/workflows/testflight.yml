@@ -14,10 +14,10 @@ on:
   workflow_dispatch:
     inputs:
       runner:
-        description: "GitHub Mac to build on (try another when one pool has no free machines)"
+        description: "GitHub Mac to build on. xcode-27 has the iOS 27 SDK Apple requires from April 2027; the others only have Xcode 26."
         type: choice
-        default: macos-latest
-        options: [macos-latest, macos-15-intel, macos-15]
+        default: xcode-27
+        options: [xcode-27, macos-latest, macos-26-intel, macos-15]
 
 permissions:
   contents: read
@@ -28,7 +28,7 @@ concurrency:
 
 jobs:
   upload:
-    runs-on: ${{ inputs.runner || 'macos-latest' }}
+    runs-on: ${{ inputs.runner || 'xcode-27' }}
     timeout-minutes: 45
     env:
       APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
@@ -62,13 +62,23 @@ jobs:
           sys.exit(1 if bad else 0)
           PY
 
-      - name: Use the newest Xcode 26
+      - name: Use the newest Xcode 27 (Xcode 26 only as a fallback)
         run: |
-          # App Store uploads must be built with Xcode 26 (the iOS 26 SDK); pick the newest one this Mac has.
-          x=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
-          if [ -z "$x" ]; then echo "::error::This Mac has no Xcode 26. Available: $(ls -d /Applications/Xcode*.app | xargs -n1 basename | tr '\n' ' ')"; exit 1; fi
+          # From April 2027 App Store uploads must be built with the iOS 27 SDK (Xcode 27); Apple warns about it now
+          # (ITMS-90725). Pick the newest release Xcode 27 this Mac has; fall back to Xcode 26 with a warning.
+          all=$(ls -d /Applications/Xcode*.app 2>/dev/null | xargs -n1 basename | tr '\n' ' ')
+          echo "Xcodes on this Mac: $all"
+          pick() { ls -d /Applications/Xcode_$1*.app 2>/dev/null | grep -viE 'beta|_rc|release_candidate' | sort -V | tail -1; }
+          x=$(pick 27)
+          if [ -z "$x" ]; then
+            x=$(pick 26)
+            [ -n "$x" ] && echo "::warning::No Xcode 27 on this Mac (runner ${{ inputs.runner || 'xcode-27' }}); building with $(basename "$x"). Apple will flag the upload with ITMS-90725. Run again with the xcode-27 runner."
+          fi
+          if [ -z "$x" ]; then echo "::error::This Mac has neither Xcode 27 nor Xcode 26. Available: $all"; exit 1; fi
           sudo xcode-select -s "$x/Contents/Developer"
           xcodebuild -version
+          xcodebuild -showsdks | grep -i iphoneos
+          echo "### Built with $(xcodebuild -version | head -1), $(xcodebuild -showsdks | grep -o 'iphoneos[0-9.]*' | tail -1)" >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

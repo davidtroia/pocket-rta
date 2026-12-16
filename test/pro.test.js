@@ -98,10 +98,16 @@ const BUY_OK = `localStorage.setItem('stubPro','1'); return true;`;
   ok('URL parameters cannot grant Pro or open Pro screens', !(await p.evaluate(() => PocketRTA.isPro())) && await screen(p) === 'rta');
 
   // 7. the iOS shim (js/native-bridge.js) turns Capacitor plugin calls into the bridge the app expects
-  const CAP = `window.__calls=[];window.Capacitor={isNativePlatform:()=>true,registerPlugin:n=>new Proxy({},{get:(t,m)=>async()=>{window.__calls.push(n+'.'+String(m));return m==='isPro'?{pro:false}:m==='buy'||m==='restore'?{pro:true}:m==='getProduct'?{price:'$1.99'}:{}}})};`;
+  const CAP = `window.__calls=[];window.Capacitor={isNativePlatform:()=>true,registerPlugin:n=>new Proxy({},{get:(t,m)=>async()=>{window.__calls.push(n+'.'+String(m));return m==='isPro'?{pro:false}:m==='buy'||m==='restore'?{pro:true}:m==='getProduct'?{price:'$1.99'}:m==='micPermission'||m==='requestMic'?{state:'granted'}:{}}})};`
+    // a stand-in microphone (a silent Web Audio stream), since the app opens the mic on launch inside the native app
+    + `navigator.mediaDevices.getUserMedia=async()=>new AudioContext().createMediaStreamDestination().stream;`;
   p = await open(CAP);
   ok('shim: bridge exists inside the native app', await p.evaluate(() => typeof window.PocketRTANative === 'object' && ['isPro', 'buyPro', 'restorePro', 'prepareAudio'].every(k => typeof PocketRTANative[k] === 'function')));
   ok('shim: Pro features are locked in the native app', await screen(p) === 'rta' && !(await p.evaluate(() => PocketRTA.isPro())));
+  // This browser wants a tap before audio may run, so the app shows its one "Tap to start listening" panel.
+  await p.waitForFunction(() => PocketRTA.A.src === 'mic', null, { timeout: 5000 }).catch(() => {});
+  if (await p.isVisible('#micGate')) await p.click('#gateBtn');
+  ok('shim: the app asks iOS about the microphone and starts listening on launch', (await p.evaluate(() => window.__calls)).includes('AudioSession.micPermission') && await p.evaluate(() => PocketRTA.A.src === 'mic'));
   await p.click('[data-tab=gen]'); await p.click('#proSheetBuy'); await p.waitForTimeout(300);
   ok('shim: purchase goes through the native plugin and unlocks', await p.evaluate(() => PocketRTA.isPro()) && (await p.evaluate(() => window.__calls)).includes('Pro.buy'));
   ok('shim: the app checks the store at launch', (await p.evaluate(() => window.__calls)).includes('Pro.isPro'));

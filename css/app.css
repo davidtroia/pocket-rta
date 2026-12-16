@@ -428,3 +428,22 @@ body.framed .tabbar,body.status .tabbar{height:62px;padding:0 4px;margin-bottom:
 .brand-name{background:linear-gradient(180deg,#FFFFFF 0%,#D9D9DE 45%,#9A9AA2 100%);-webkit-background-clip:text;background-clip:text;color:transparent}
 .brand-name b{background:linear-gradient(180deg,#BFEFFF 0%,#2AA9E0 55%,#0E6E9E 100%);-webkit-background-clip:text;background-clip:text;color:transparent;font-weight:600}
 .seg button.on{background:linear-gradient(180deg,#48484D,#36363A)}
+
+/* Microphone: paused state of the input button, and the full-screen start / permission panel (iOS app) */
+.src-chip.off{color:var(--mute)}
+.src-chip.off .src-dot{background:transparent;box-shadow:inset 0 0 0 1.5px var(--mute)}
+.src-chip.mic{color:var(--text)}
+.gate{position:absolute;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;padding:24px;background:rgba(3,5,7,.9);
+  -webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
+.gate-card{width:100%;max-width:340px;display:flex;flex-direction:column;align-items:center;gap:12px;text-align:center}
+.gate-icon{width:76px;height:76px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:var(--sig-soft,rgba(42,169,224,.14));margin-bottom:6px}
+.gate-icon svg{width:36px;height:36px;fill:none;stroke:var(--sig,#2AA9E0);stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.gate[data-kind="tap"] .gate-icon{animation:gate-pulse 1.8s ease-in-out infinite}
+.gate[data-kind="denied"] .gate-icon svg,.gate[data-kind="error"] .gate-icon svg{stroke:var(--amber)}
+.gate[data-kind="denied"] .gate-icon,.gate[data-kind="error"] .gate-icon{background:rgba(255,176,32,.12)}
+@keyframes gate-pulse{0%,100%{box-shadow:0 0 0 0 rgba(42,169,224,.35)}50%{box-shadow:0 0 0 14px rgba(42,169,224,0)}}
+.gate-card h2{margin:0;font-family:var(--ui);font-weight:600;letter-spacing:-.03em;font-size:22px}
+.gate-card p{margin:0 0 8px;color:var(--dim);font-size:14px;line-height:1.5}
+.gate-card .btn{flex:none;width:100%;height:50px;border-radius:15px;font-size:15px}
+.gate-alt{padding:10px 14px;background:none;border:0;color:var(--mute);font-size:13px}
+@media (prefers-reduced-motion:reduce){.gate[data-kind="tap"] .gate-icon{animation:none}}

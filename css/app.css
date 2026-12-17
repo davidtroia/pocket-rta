@@ -440,3 +440,18 @@ body.framed .tabbar,body.status .tabbar{height:62px;padding:0 4px;margin-bottom:
 .geq-chip{flex:none;display:inline-flex;align-items:baseline;gap:5px;padding:3px 8px;border-radius:9px;background:rgba(255,77,79,.12)}
 .geq-chip b{font:600 12.5px/1.1 var(--ui);font-variant-numeric:tabular-nums;color:var(--red)}
 .geq-chip i{font:500 12px/1.1 var(--ui);font-style:normal;color:var(--text)}
+
+/* ---- first-launch tip: points at the MIC/SIM button ---- */
+.start-tip{position:absolute;z-index:40;width:min(272px,calc(100% - 32px));padding:13px 14px 12px;border-radius:14px;background:#17202C;
+  border:1px solid rgba(43,179,232,.55);box-shadow:0 12px 32px rgba(0,0,0,.55);color:var(--text);animation:tipIn .25s ease-out}
+.start-tip[hidden]{display:none}
+.start-tip{pointer-events:none}.start-tip .start-tip-ok{pointer-events:auto}
+.start-tip b{display:block;font:700 15px/1.2 var(--ui);color:var(--teal-hi);margin-bottom:4px}
+.start-tip p{margin:0 0 10px;font:400 13.5px/1.45 var(--ui);color:var(--dim)}
+.start-tip-key{display:inline-block;padding:1px 7px;border-radius:9px;background:var(--panel2);font:600 11px/1.5 var(--ui);letter-spacing:.04em;color:var(--text)}
+.start-tip-ok{display:block;margin-left:auto;height:32px;padding:0 16px;border:0;border-radius:10px;background:var(--teal-hi);color:#031018;font:600 13px/1 var(--ui)}
+.start-tip-arrow{position:absolute;top:-7px;width:12px;height:12px;background:#17202C;border-left:1px solid rgba(43,179,232,.55);border-top:1px solid rgba(43,179,232,.55);transform:rotate(45deg)}
+.src-chip.tip-on{box-shadow:0 0 0 2px rgba(43,179,232,.9);animation:tipPulse 1.6s ease-in-out infinite}
+@keyframes tipIn{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
+@keyframes tipPulse{0%,100%{box-shadow:0 0 0 2px rgba(43,179,232,.9)}50%{box-shadow:0 0 0 6px rgba(43,179,232,.25)}}
+@media (prefers-reduced-motion:reduce){.start-tip,.src-chip.tip-on{animation:none}}

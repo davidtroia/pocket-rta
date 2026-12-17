@@ -16,7 +16,7 @@
   function gauss() { let u = 0; while (u === 0) u = rand(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(6.283185307179586 * rand()); }
 
   // ---------------- settings ----------------
-  const DEFAULTS = { res: 3, weight: 'Z', avg: 'fast', splW: 'A', splT: 'fast', calOffset: 120, calRef: 94, calDate: null, pro: false, geqSet: 28,
+  const DEFAULTS = { res: 3, weight: 'Z', avg: 'fast', splW: 'A', splT: 'fast', calOffset: 120, calRef: 94, calDate: null, pro: false, geqSet: 28, seenStartTip: false,
     rtaTop: 100, rtaRange: 60, showLine: true, specSpan: 10, specRange: 60, genType: 'pink', genFreq: 1000, genLevel: -18, sweepDur: 5, deviceId: '' };
   const KEY = 'pocketrta.v1';
   const S = Object.assign({}, DEFAULTS);
@@ -621,6 +621,8 @@
     for (let j = 0; j < L.histCount; j++) { const v = h[(L.histI - 1 - j + L.histN) % L.histN]; if (v > mx) mx = v; if (v < mn) mn = v; }
     if (L.histCount === 0) { mx = 90; mn = 50; }
     let top = Math.ceil((mx + 5) / 10) * 10, bot = Math.floor((mn - 5) / 10) * 10; if (top - bot < 30) bot = top - 30;
+    // A phone mic reads nothing real below ~20 dB SPL; the silent instant as the mic starts must not stretch the scale to −60.
+    bot = Math.max(bot, Math.min(20, top - 30)); L.histRange = [bot, top];
     const y = v => Tm + (top - v) / (top - bot) * ph;
     g.clearRect(0, 0, W, H);
     g.font = `600 10px ${MONO}`; g.fillStyle = C.label; g.textAlign = 'left'; g.textBaseline = 'top';
@@ -739,13 +741,29 @@
   let toastT = 0;
   function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 3600); }
 
+  // ---- first-launch tip: points at the MIC/SIM button until the person starts the mic or taps Got it. Shown once. ----
+  function placeStartTip() {
+    const tip = $('#startTip'); if (tip.hidden) return;
+    const app = tip.offsetParent || document.body, a = app.getBoundingClientRect(), c = $('#srcChip').getBoundingClientRect();
+    const w = tip.offsetWidth, left = Math.max(16, Math.min(a.width - w - 16, c.right - a.left - w + 6));
+    tip.style.top = (c.bottom - a.top + 11) + 'px'; tip.style.left = left + 'px';
+    $('#startTipArrow').style.left = (c.left + c.width / 2 - a.left - left - 6) + 'px';
+  }
+  function showStartTip() {
+    if (S.seenStartTip || A.src === 'mic' || Q.has('shot') || Q.has('notip')) return;
+    $('#startTip').hidden = false; $('#srcChip').classList.add('tip-on'); placeStartTip();
+  }
+  function hideStartTip() {
+    const tip = $('#startTip'); if (tip.hidden && S.seenStartTip) return;
+    tip.hidden = true; $('#srcChip').classList.remove('tip-on'); S.seenStartTip = true; save();
+  }
   function setSource(src) {
-    A.src = src;
+    A.src = src; if (src === 'mic') hideStartTip();
     const chip = $('#srcChip'); chip.classList.toggle('mic', src === 'mic');
     $('#srcLabel').textContent = src === 'mic' ? 'MIC' : 'SIM';
     $('#micToggle').textContent = src === 'mic' ? 'Use simulated signal' : 'Use microphone';
     $('#micToggle').classList.toggle('accent', src !== 'mic');
-    updateInputInfo();
+    updateInputInfo(); uiCal();
   }
   function updateInputInfo() {
     const mic = A.src === 'mic';
@@ -949,7 +967,10 @@
 
     $$('.seg, .seg-tiles').forEach(bindSeg); syncSegs();
     $$('.tabbar button').forEach(b => b.addEventListener('click', () => show(b.dataset.tab)));
-    $('#srcChip').addEventListener('click', () => (A.src === 'mic' ? disableMic() : enableMic()));
+    $('#srcChip').addEventListener('click', () => { hideStartTip(); (A.src === 'mic' ? disableMic() : enableMic()); });
+    $('#startTipOk').addEventListener('click', hideStartTip);
+    document.addEventListener('pointerdown', () => { if (!$('#startTip').hidden) hideStartTip(); }, true);
+    window.addEventListener('resize', placeStartTip);
     $('#micToggle').addEventListener('click', () => (A.src === 'mic' ? disableMic() : enableMic()));
     $('#freezeBtn').addEventListener('click', () => { R.frozen = !R.frozen; $('#freezeBtn').classList.toggle('on', R.frozen); $('#freezeBtn span').textContent = R.frozen ? 'Frozen' : 'Freeze'; });
     $('#peakResetBtn').addEventListener('click', resetPeaks);
@@ -998,6 +1019,7 @@
     if (Q.get('play') === '1' && isPro()) genStart();
     if (warm > 0) { for (let t = 0; t < warm; t += 1 / 60) process(1 / 60); if (Q.has('freeze')) $('#freezeBtn').click(); }
     if (Q.get('mic') === '1') enableMic();
+    requestAnimationFrame(() => requestAnimationFrame(showStartTip));
     if (calResetFrom !== null) setTimeout(() => toast(`Calibration reset to default. The saved offset (${calResetFrom.toFixed(1)} dB) came from a reading that was not a calibrator. Recalibrate in Settings.`), 600);
     requestAnimationFrame(t => { last = t; requestAnimationFrame(frame); });
   }

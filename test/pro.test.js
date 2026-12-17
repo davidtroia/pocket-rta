@@ -97,15 +97,36 @@ const BUY_OK = `localStorage.setItem('stubPro','1'); return true;`;
   p = await open(STUB(`return false;`, 'return false;'), base + '&pro=1&screen=gen');
   ok('URL parameters cannot grant Pro or open Pro screens', !(await p.evaluate(() => PocketRTA.isPro())) && await screen(p) === 'rta');
 
-  // 7. the iOS shim (js/native-bridge.js) turns Capacitor plugin calls into the bridge the app expects
-  const CAP = `window.__calls=[];window.Capacitor={isNativePlatform:()=>true,registerPlugin:n=>new Proxy({},{get:(t,m)=>async()=>{window.__calls.push(n+'.'+String(m));return m==='isPro'?{pro:false}:m==='buy'||m==='restore'?{pro:true}:m==='getProduct'?{price:'$1.99'}:{}}})};`;
-  p = await open(CAP);
-  ok('shim: bridge exists inside the native app', await p.evaluate(() => typeof window.PocketRTANative === 'object' && ['isPro', 'buyPro', 'restorePro', 'prepareAudio'].every(k => typeof PocketRTANative[k] === 'function')));
+  // 7. the iOS shim (js/native-bridge.js). The stub is shaped like the real iOS runtime: Capacitor's injected bridge has
+  // isNativePlatform() and nativePromise(plugin, method, options), and no registerPlugin() (that lives in @capacitor/core,
+  // which this app does not load). An earlier test faked registerPlugin, so the lock passed here but never ran on a phone.
+  const CAP = (owned = false) => `window.__calls=[];window.__owned=${owned};window.Capacitor={isNativePlatform:()=>true,getPlatform:()=>'ios',
+    nativePromise:async(plugin,method,opts)=>{window.__calls.push(plugin+'.'+method);
+      if(plugin!=='Pro')throw new Error('"'+plugin+'" plugin is not implemented on ios');
+      if(method==='isPro')return{pro:window.__owned};if(method==='getProduct')return{price:'$1.99'};
+      if(method==='buy'||method==='restore'){window.__owned=true;return{pro:true};}throw new Error('unknown method')}};`;
+  p = await open(CAP());
+  ok('shim: bridge exists inside the native app', await p.evaluate(() => typeof window.PocketRTANative === 'object' && ['isPro', 'buyPro', 'restorePro'].every(k => typeof PocketRTANative[k] === 'function')));
   ok('shim: Pro features are locked in the native app', await screen(p) === 'rta' && !(await p.evaluate(() => PocketRTA.isPro())));
-  await p.click('[data-tab=gen]'); await p.click('#proSheetBuy'); await p.waitForTimeout(300);
+  await p.click('[data-tab=gen]'); ok('shim: a Pro tab opens the purchase sheet', await sheet(p));
+  await p.click('#proSheetBuy'); await p.waitForTimeout(300);
   ok('shim: purchase goes through the native plugin and unlocks', await p.evaluate(() => PocketRTA.isPro()) && (await p.evaluate(() => window.__calls)).includes('Pro.buy'));
+  ok('shim: after buying, the Pro screen opens', await screen(p) === 'gen');
   ok('shim: the app checks the store at launch', (await p.evaluate(() => window.__calls)).includes('Pro.isPro'));
+  ok('shim: the store price is shown', (await p.textContent('#proPrice')) === '$1.99');
+  ok('shim: audio is left to WebKit (no audio-session plugin call)', !(await p.evaluate(() => window.__calls)).some(c => !c.startsWith('Pro.')), JSON.stringify(await p.evaluate(() => window.__calls)));
   ok('shim: no page errors', p.errs.length === 0, p.errs.join('|'));
+  // someone who already owns Pro: unlocked at launch, with nothing to tap
+  p = await open(CAP(true)); await p.waitForTimeout(200);
+  ok('shim: an owner is unlocked at launch', await p.evaluate(() => PocketRTA.isPro()));
+  await p.click('[data-tab=spectro]'); ok('shim: an owner opens Waterfall with no sheet', await screen(p) === 'spectro' && !(await sheet(p)));
+  // Restore from Settings
+  p = await open(CAP());
+  await p.evaluate(() => PocketRTA.show('settings')); await p.click('#proRestoreBtn'); await p.waitForTimeout(300);
+  ok('shim: Restore purchase in Settings unlocks', await p.evaluate(() => PocketRTA.isPro()) && (await p.evaluate(() => window.__calls)).includes('Pro.restore'));
+  // a runtime without nativePromise cannot check purchases: stay unlocked rather than lock out a paying customer
+  p = await open(`window.Capacitor={isNativePlatform:()=>true};`);
+  ok('shim: no bridge, no lock', await p.evaluate(() => window.PocketRTANative === undefined && PocketRTA.isPro()));
   p = await open(null);
   ok('shim: does nothing in a browser', await p.evaluate(() => window.PocketRTANative === undefined));
 

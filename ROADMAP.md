@@ -1,5 +1,8 @@
 # Pocket RTA roadmap
 
+## Before the next App Store submission
+- **Remove the TestFlight Free / Pro preview** (build 28). It shows only when the app's receipt is a sandbox receipt, and App Review also installs from the sandbox, so a reviewer would see it and could unlock Pro without buying. Remove the `testerRow` / `testerNote` markup in `index.html`, the `TESTER` / `preview()` code in `js/app.js`, `isTestFlight` in `js/native-bridge.js` and `ios/App/App/ProPlugin.swift`, and `test/tester.test.js`.
+
 ## iCloud sync (on hold)
 
 Planned, on hold until the app has saved measurements or target curves worth syncing.

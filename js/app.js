@@ -16,12 +16,20 @@
   function gauss() { let u = 0; while (u === 0) u = rand(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(6.283185307179586 * rand()); }
 
   // ---------------- settings ----------------
-  const DEFAULTS = { res: 3, weight: 'Z', avg: 'fast', splW: 'A', splT: 'fast', calOffset: 120, calRef: 94, calDate: null, pro: false, geqSet: 28, seenStartTip: false,
-    rtaTop: 100, rtaRange: 60, showLine: true, specSpan: 10, specRange: 60, genType: 'pink', genFreq: 1000, genLevel: -18, sweepDur: 5, deviceId: '' };
+  const DEFAULTS = { res: 3, weight: 'Z', avg: 'fast', splW: 'A', splT: 'fast', calOffset: 120, calRef: 94, calDate: null, pro: false, geqSet: 28, seenStartTip: false, testerPreview: 'real', scaleV: 2,
+    rtaTop: 120, rtaRange: 80, showLine: true, specSpan: 10, specRange: 60, genType: 'pink', genFreq: 1000, genLevel: -18, sweepDur: 5, deviceId: '' };
   const KEY = 'pocketrta.v1';
   const S = Object.assign({}, DEFAULTS);
-  if (!Q.has('fresh')) { try { Object.assign(S, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) { /* private mode */ } }
+  let saved = {};
+  if (!Q.has('fresh')) { try { saved = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; Object.assign(S, saved); } catch (e) { /* private mode */ } }
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* ignore */ } };
+  // RTA scale (build 28): fixed, 120 dB top, 80 dB range (40-120). Older installs kept an 80 or 100 dB top, where normal
+  // program pins every bar at the ceiling. Move them up once; a 120 or 140 top and a 40 or 80 range are kept as chosen.
+  if (Object.keys(saved).length && saved.scaleV !== DEFAULTS.scaleV) {
+    if (!(S.rtaTop >= 120)) S.rtaTop = 120;
+    if (S.rtaRange !== 40 && S.rtaRange !== 80) S.rtaRange = 80;
+    S.scaleV = DEFAULTS.scaleV; save();
+  }
   // A calibration offset implies what the input read at the reference level. A calibrator on any working input reads
   // between -60 and -2 dBFS; an offset outside that came from calibrating on room noise (or an overloaded input), so
   // every reading would be wrong by tens of dB. Such an offset is never kept: it goes back to the default.
@@ -107,7 +115,7 @@
     genAn: null, mapGen: null, genGain: null, genEnv: null, genNode: null, genPlaying: false, genStartedAt: 0, sweepTimer: 0, sweepT0: 0, buffers: {}, deviceLabel: '', trackSettings: null };
 
   function ensureCtx() {
-    if (A.ctx) { if (A.ctx.state === 'suspended') A.ctx.resume().catch(() => {}); return A.ctx; }
+    if (A.ctx) { if (A.ctx.state !== 'running' && A.ctx.state !== 'closed') A.ctx.resume().catch(() => {}); return A.ctx; }
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) { toast('Web Audio is not available in this browser.'); return null; }
     A.ctx = new AC({ latencyHint: 'interactive' });
@@ -122,7 +130,7 @@
     return ctx;
   }
 
-  async function enableMic() {
+  async function enableMic(quiet) {
     const ctx = ensureCtx(); if (!ctx) return;
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { toast('Microphone access needs HTTPS or localhost. Using the simulated signal.'); return; }
     try {
@@ -149,16 +157,34 @@
       const tr = stream.getAudioTracks()[0];
       A.deviceLabel = tr ? tr.label : '';
       A.trackSettings = tr && tr.getSettings ? tr.getSettings() : null;
-      if (tr) tr.addEventListener('ended', () => { setSource('sim'); toast('Microphone disconnected. Using the simulated signal.'); });
+      if (tr) tr.addEventListener('ended', () => {
+        if (A.stream !== stream) return;                       // an older stream we already replaced
+        disableMic(true); setSource('sim');
+        if (document.hidden) { micResume = true; return; }     // iOS ends capture in the background: reopen on return
+        toast('Microphone disconnected. Using the simulated signal.');
+      });
       setSource('mic');
       resetAll();
       listDevices();
-      toast('Microphone active' + (A.deviceLabel ? ': ' + A.deviceLabel : '') + '.');
+      if (!quiet) toast('Microphone active' + (A.deviceLabel ? ': ' + A.deviceLabel : '') + '.');
     } catch (err) {
       const why = err && err.name === 'NotAllowedError' ? 'permission was denied' : err && err.name === 'NotFoundError' ? 'no input device was found' : (err && err.message) || 'it could not be opened';
       toast('Microphone unavailable: ' + why + '. Using the simulated signal.');
       setSource('sim');
     }
+  }
+  // Leaving the app: iOS mutes or ends the mic and can leave audio "interrupted" (not "suspended"). On return, resume
+  // audio and reopen the mic if it no longer delivers sound, so MIC never sits there showing nothing.
+  let micResume = false;
+  function onReturn() {
+    if (document.hidden) return;
+    if (A.ctx && A.ctx.state !== 'running' && A.ctx.state !== 'closed') A.ctx.resume().catch(() => {});
+    if (micResume) { micResume = false; enableMic(true); return; }
+    if (A.src === 'mic') setTimeout(() => {
+      if (document.hidden || A.src !== 'mic') return;
+      const tr = A.stream && A.stream.getAudioTracks()[0];
+      if (!tr || tr.readyState !== 'live' || tr.muted || (A.ctx && A.ctx.state !== 'running')) enableMic(true);
+    }, 700);
   }
   function disableMic(silent) {
     if (A.stream) A.stream.getTracks().forEach(t => t.stop());
@@ -716,17 +742,24 @@
   const NATIVE = window.PocketRTANative || null;
   const GATED = !!NATIVE || Q.get('gate') === '1';
   const PRO_TABS = ['spectro', 'gen'], PRO_RES = [0, 6, 12];   // res 0 is GEQ Assist
-  const isPro = () => !GATED || S.pro === true;
+  // TestFlight only: a Free / Pro preview so testers can see both versions without buying (a sandbox purchase is
+  // permanent for that Apple ID). It never changes S.pro, and it does not exist in an App Store install.
+  // Remove before App Store submission: App Review also runs in the sandbox (see ROADMAP.md).
+  let TESTER = GATED && Q.get('tester') === '1';
+  const preview = () => (TESTER ? S.testerPreview : 'real');
+  const isPro = () => !GATED || preview() === 'pro' || (S.pro === true && preview() !== 'free');
   let proAfter = null;
   function uiPro() {
     const pro = isPro(), price = (NATIVE && NATIVE.price) || '$1.99';
     $$('.tabbar button').forEach(b => b.classList.toggle('pro-lock', !pro && PRO_TABS.includes(b.dataset.tab)));
     $$('[data-key=res] button').forEach(b => b.classList.toggle('pro-lock', !pro && PRO_RES.includes(Number(b.dataset.v))));
-    $('#proGroup').hidden = !GATED; $('#proStatus').textContent = pro ? 'Pro unlocked' : 'Free';
+    $('#proGroup').hidden = !GATED; $('#proStatus').textContent = (pro ? 'Pro unlocked' : 'Free') + (preview() !== 'real' ? ' (preview)' : '');
+    $('#testerRow').hidden = $('#testerNote').hidden = !TESTER;
+    $$('#testerSeg button').forEach(b => b.classList.toggle('on', b.dataset.v === preview()));
     $('#proBuyBtn').hidden = pro; $('#proBuyBtn').textContent = 'Unlock Pro · ' + price; $('#proPrice').textContent = price;
   }
-  function setPro(v) {
-    S.pro = !!v; save();
+  function setPro(v) { S.pro = !!v; save(); applyPro(); }
+  function applyPro() {
     if (!isPro()) {   // e.g. the store reports a refund while a Pro setting or screen is active
       if (PRO_RES.includes(S.res)) { S.res = 3; save(); syncSegs(); onSetting('res', true); }
       if (PRO_TABS.includes(screen)) { if (A.genPlaying) genStop(); show('rta'); }
@@ -1008,11 +1041,12 @@
       else if (e.key === 'r' || e.key === 'R') resetPeaks();
       else if (e.key === 'm' || e.key === 'M') $('#srcChip').click();
     });
-    document.addEventListener('visibilitychange', () => { if (!document.hidden && A.ctx && A.ctx.state === 'suspended') A.ctx.resume().catch(() => {}); });
+    document.addEventListener('visibilitychange', onReturn);
+    window.addEventListener('pageshow', onReturn);
     if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) navigator.mediaDevices.addEventListener('devicechange', listDevices);
 
     // screenshot / demo parameters
-    for (const k of Object.keys(DEFAULTS)) if (Q.has(k) && k !== 'calDate' && k !== 'deviceId' && k !== 'pro') { const v = Q.get(k); S[k] = typeof DEFAULTS[k] === 'number' ? Number(v) : typeof DEFAULTS[k] === 'boolean' ? v === '1' : v; }
+    for (const k of Object.keys(DEFAULTS)) if (Q.has(k) && k !== 'calDate' && k !== 'deviceId' && k !== 'pro' && k !== 'testerPreview' && k !== 'scaleV') { const v = Q.get(k); S[k] = typeof DEFAULTS[k] === 'number' ? Number(v) : typeof DEFAULTS[k] === 'boolean' ? v === '1' : v; }
     if (!isPro() && PRO_RES.includes(S.res)) S.res = 3;
     if (!isPro() && PRO_TABS.includes(screen)) screen = 'rta';
     syncSegs(); $('#lineBtn').setAttribute('aria-pressed', String(S.showLine));
@@ -1022,6 +1056,12 @@
     $('#proSheetClose').addEventListener('click', closePro); $('#proSheet').addEventListener('click', e => { if (e.target.id === 'proSheet') closePro(); });
     window.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#proSheet').hidden) closePro(); });
     if (NATIVE && NATIVE.isPro) NATIVE.isPro().then(setPro).catch(() => {});
+    if (NATIVE && NATIVE.isTestFlight) NATIVE.isTestFlight().then(t => { if (t) { TESTER = true; applyPro(); } }).catch(() => {});
+    $('#testerSeg').addEventListener('click', e => {
+      const b = e.target.closest('button'); if (!b || !TESTER) return;
+      S.testerPreview = b.dataset.v; save(); applyPro();
+      toast(b.dataset.v === 'real' ? 'Showing your real purchase status.' : `Previewing the ${b.dataset.v === 'pro' ? 'Pro' : 'free'} version.`);
+    });
     const warm = Number(Q.get('prewarm') || 0);
     if (Q.get('play') === '1' && isPro()) genStart();
     if (warm > 0) { for (let t = 0; t < warm; t += 1 / 60) process(1 / 60); if (Q.has('freeze')) $('#freezeBtn').click(); }

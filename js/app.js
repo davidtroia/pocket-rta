@@ -127,9 +127,16 @@
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { toast('Microphone access needs HTTPS or localhost. Using the simulated signal.'); return; }
     try {
       const audio = { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: { ideal: 1 } };
-      if (S.deviceId) audio.deviceId = { exact: S.deviceId };
       if (NATIVE && NATIVE.prepareAudio) await NATIVE.prepareAudio();   // measurement mode, loudspeaker output
-      const stream = await navigator.mediaDevices.getUserMedia({ audio });
+      let stream, lostPick = false;
+      if (S.deviceId) {
+        // iOS gives microphones new ids after a reinstall or update, so a saved pick can name a mic that no longer
+        // exists ("Invalid constraint"). Forget it and fall back to the default mic rather than failing.
+        try { stream = await navigator.mediaDevices.getUserMedia({ audio: { ...audio, deviceId: { exact: S.deviceId } } }); }
+        catch (e) { if (e && e.name === 'NotAllowedError') throw e; S.deviceId = ''; save(); lostPick = true; }
+      }
+      if (!stream) stream = await navigator.mediaDevices.getUserMedia({ audio });
+      if (lostPick) setTimeout(() => toast('The microphone picked in Settings is no longer available. Using the default microphone.'), 1600);
       if (NATIVE && NATIVE.prepareAudio) await NATIVE.prepareAudio();   // WebKit can change the session when capture starts
       disableMic(true);
       A.stream = stream;

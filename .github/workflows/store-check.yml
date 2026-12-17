@@ -103,7 +103,47 @@ jobs:
           for bld in body.get("data", []) if code == 200 else []:
               a = bld["attributes"]
               print(f"Build {a.get('version')}: uploaded {a.get('uploadedDate')}, processing {a.get('processingState')}, encryption declared {a.get('usesNonExemptEncryption')}, expired {a.get('expired')}")
+          # TestFlight tester feedback: screenshot feedback (comment + screenshots) and crash feedback (comment + crash log).
+          # Saved to feedback/ and uploaded as the "testflight-feedback" artifact. Tester emails are not printed.
+          out = os.path.join(os.environ["RUNNER_TEMP"], "feedback"); os.makedirs(out, exist_ok=True)
+          builds = {}
+          def build_of(item):
+              rel = ((item.get("relationships") or {}).get("build") or {}).get("data") or {}
+              return builds.get(rel.get("id"), "?")
+          for kind in ("betaFeedbackScreenshotSubmissions", "betaFeedbackCrashSubmissions"):
+              code, body = get(f"/v1/apps/{apps[0]['id']}/{kind}?limit=50&include=build&sort=-createdDate")
+              if code != 200:
+                  print(f"::warning::Could not read {kind} (API {code}): {json.dumps(body)[:300]}"); continue
+              for inc in body.get("included", []):
+                  if inc.get("type") == "builds": builds[inc["id"]] = inc.get("attributes", {}).get("version", "?")
+              items = body.get("data", [])
+              print(f"\n== {kind}: {len(items)} ==")
+              for n, it in enumerate(items, 1):
+                  a = it.get("attributes", {})
+                  head = f"[{a.get('createdDate')}] build {build_of(it)}, {a.get('deviceModel')} iOS {a.get('osVersion')}"
+                  print(head); print("  comment: " + (a.get("comment") or "(none)"))
+                  with open(os.path.join(out, f"{kind}-{n:02d}.txt"), "w") as f:
+                      f.write(head + "\n" + (a.get("comment") or "") + "\n")
+                  for k, shot in enumerate(a.get("screenshots") or [], 1):
+                      try:
+                          with urllib.request.urlopen(shot["url"], timeout=30) as r, open(os.path.join(out, f"{kind}-{n:02d}-shot{k}.png"), "wb") as f: f.write(r.read())
+                          print(f"  screenshot {k} saved")
+                      except Exception as e:
+                          print(f"  screenshot {k} not downloaded: {e}")
+                  if kind == "betaFeedbackCrashSubmissions":
+                      c2, log = get(f"/v1/betaFeedbackCrashSubmissions/{it['id']}/crashLog")
+                      text = ((log.get("data") or {}).get("attributes") or {}).get("logText") if c2 == 200 else None
+                      if text:
+                          open(os.path.join(out, f"{kind}-{n:02d}-crash.txt"), "w").write(text); print("  crash log saved")
           PY
+
+      - name: Upload TestFlight feedback
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: testflight-feedback
+          path: ${{ runner.temp }}/feedback
+          if-no-files-found: ignore
 
       - name: Remove the key
         if: always()

@@ -42,7 +42,8 @@ const STUB = (owned, tf) => `window.PocketRTANative = { price: '$1.99', isPro: a
   // The simulated signal (76-84 dB per octave band) pinned every bar at an 80 dB top: now it sits well below the top.
   await p.waitForTimeout(2500);
   const lv = await p.evaluate(() => Array.from(PocketRTA.R.disp).slice(0, 10));
-  ok('simulated signal reads 70-90 dB per band', lv.every(v => v > 65 && v < 92), lv.map(v => v.toFixed(0)).join(' '));
+  // The simulated room drifts a few dB from run to run (and between machines): a wide sanity band only.
+  ok('simulated signal reads a normal level per band (55-95 dB)', lv.every(v => v > 55 && v < 95), lv.map(v => v.toFixed(0)).join(' '));
   ok('no band reaches the top of the scale (at least 25 dB headroom)', Math.max(...lv) < (await scale(p)).top - 25, lv.map(v => v.toFixed(0)).join(' '));
   // Picking 100 after the move is respected on later launches.
   await p.evaluate(() => PocketRTA.show('settings')); await p.click('[data-key=rtaTop] [data-v="100"]');

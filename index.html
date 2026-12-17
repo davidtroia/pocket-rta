@@ -235,6 +235,12 @@
         <button data-tab="settings"><svg viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/></svg><span>Settings</span></button>
       </nav>
       <div class="toast" id="toast" role="status" aria-live="polite"></div>
+      <div class="start-tip" id="startTip" role="dialog" aria-labelledby="startTipTitle" aria-describedby="startTipText" hidden>
+        <span class="start-tip-arrow" id="startTipArrow"></span>
+        <b id="startTipTitle">Start here</b>
+        <p id="startTipText">Tap <span class="start-tip-key">SIM</span> to turn on the microphone. Until then you're seeing a built-in test signal.</p>
+        <button class="start-tip-ok" id="startTipOk" type="button">Got it</button>
+      </div>
       <div class="sheet" id="proSheet" role="dialog" aria-modal="true" aria-labelledby="proTitle" hidden>
         <div class="sheet-card">
           <div class="sheet-pill">PRO</div>

@@ -60,15 +60,15 @@ function parseCrv(text) {
       await p.goto(base + '&res=3'); await p.waitForTimeout(400);
       let downloaded = false; p.on('download', () => { downloaded = true; });
       await p.click('#smaartBtn'); await p.waitForTimeout(300);
-      const sent = await p.evaluate(() => window.__sent);
-      ok('calls Share.share once', sent.length === 1 && sent[0].plugin === 'Share' && sent[0].method === 'share', JSON.stringify(sent).slice(0, 200));
+      const all = await p.evaluate(() => window.__sent), sent = all.filter(x => x.plugin === 'Share');   // the app also asks the Pro plugin about purchases
+      ok('calls Share.share once', sent.length === 1 && sent[0].method === 'share', JSON.stringify(all).slice(0, 200));
       const f = sent[0] && sent[0].opts.files && sent[0].opts.files[0];
       ok('one .crv file', f && /\.crv$/.test(f.name), f && f.name);
       const text = f ? Buffer.from(f.data, 'base64').toString('utf8') : '';
       const crv = parseCrv(text);
       ok('its contents are a valid Smaart curve', !crv.problems.length && crv.header.Band === '3' && crv.rows.length === 31, crv.problems.join(' | '));
       ok('no download in the app', !downloaded);
-      ok('audio stays as in build 17 (no native audio bridge)', await p.evaluate(() => !window.PocketRTANative));
+      ok('audio stays as in build 17 (only the Share and Pro plugins are called)', all.every(x => x.plugin === 'Share' || x.plugin === 'Pro'), JSON.stringify(all.map(x => x.plugin + '.' + x.method)));
       await c.close();
     }
 

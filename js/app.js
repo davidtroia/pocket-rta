@@ -22,6 +22,13 @@
   const S = Object.assign({}, DEFAULTS);
   if (!Q.has('fresh')) { try { Object.assign(S, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) { /* private mode */ } }
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* ignore */ } };
+  // A calibration offset implies what the input read at the reference level. A calibrator on any working input reads
+  // between -60 and -2 dBFS; an offset outside that came from calibrating on room noise (or an overloaded input), so
+  // every reading would be wrong by tens of dB. Such an offset is never kept: it goes back to the default.
+  const CAL_MIN_DBFS = -60, CAL_MAX_DBFS = -2;
+  const calOk = (off, ref) => Number.isFinite(off) && ref - off >= CAL_MIN_DBFS && ref - off <= CAL_MAX_DBFS;
+  let calResetFrom = null;
+  if (!calOk(S.calOffset, S.calRef)) { calResetFrom = Number.isFinite(S.calOffset) ? S.calOffset : null; S.calOffset = DEFAULTS.calOffset; S.calDate = null; save(); }
 
   // ---------------- frequency grid: 1/24-octave fine bands, base-2, aligned so 1/1..1/12 bands are exact groups ----------------
   const FINE_LO = -140, NF = 248;
@@ -301,7 +308,7 @@
   const W3 = ['Z', 'A', 'C'], T2 = ['fast', 'slow'];
   const L = { tw: {}, max: {}, min: {}, E: { Z: 0, A: 0, C: 0 }, T: 0, init: false, hist: {}, histN: 1200, histI: 0, histCount: 0, histAcc: 0, inPeak: -120, inst: { Z: 0, A: 0, C: 0 } };
   for (const w of W3) for (const t of T2) { L.hist[w + t] = new Float32Array(L.histN); }
-  const CAL = { on: false, t: 0, acc: 0, dur: 3 };
+  const CAL = { on: false, t: 0, acc: 0, dur: 3, fine: null };
 
   function resetRTA() { R.init = false; R.sumT = 0; R.sum.fill(0); R.peak.fill(-300); G.init = false; G.run.fill(0); G.list = []; }
 
@@ -378,7 +385,7 @@
       for (let i = 0; i < NF; i++) { const p = RAW[i]; pZ += p; pA += p * WFINE.A[i]; pC += p * WFINE.C[i]; }
       L.inPeak = Math.max(pToDb(pZ) + 11, L.inPeak - 30 * dt);
     }
-    if (CAL.on) { CAL.acc += pZ * dt; CAL.t += dt; if (CAL.t >= CAL.dur) finishCal(); }
+    if (CAL.on) { CAL.acc += pZ * dt; for (let i = 0; i < NF; i++) CAL.fine[i] += RAW[i] * dt; CAL.t += dt; if (CAL.t >= CAL.dur) finishCal(); }
 
     if (S.res === 0 && !R.frozen) geqStep(dt, cal);
     // ---- RTA averaging (power domain, selected weighting) ----
@@ -771,15 +778,27 @@
   // ---- calibration ----
   function startCal() {
     if (A.src !== 'mic') { toast('Switch to the microphone first, then calibrate with your reference source.'); return; }
-    CAL.on = true; CAL.t = 0; CAL.acc = 0; $('#calProg').classList.add('on'); $('#calBtn').textContent = 'Measuring…';
+    CAL.on = true; CAL.t = 0; CAL.acc = 0; CAL.fine = new Float64Array(NF); $('#calProg').classList.add('on'); $('#calBtn').textContent = 'Measuring…';
   }
   function finishCal() {
     CAL.on = false; $('#calProg').classList.remove('on'); $('#calBtn').textContent = 'Calibrate to reference';
-    const meanDb = pToDb(CAL.acc / CAL.t);
-    if (meanDb < -100) { toast('No signal detected. Check the calibrator and try again.'); return; }
-    const off = S.calRef - meanDb;
+    const meanDb = pToDb(CAL.acc / CAL.t), chk = calCheck(meanDb, CAL.fine, S.calRef);
+    if (!chk.ok) { toast(chk.msg); return; }
+    const off = chk.off;
     S.calOffset = Math.round(off * 10) / 10; S.calDate = new Date().toISOString(); save(); resetAll(); uiCal();
     toast(`Calibrated: offset ${S.calOffset.toFixed(1)} dB (input read ${meanDb.toFixed(1)} dBFS at ${S.calRef} dB SPL).`);
+  }
+  // Accept a calibration only from a calibrator: loud enough, not overloaded, and a steady tone (most of the sound
+  // within about 1/3 octave of one frequency, as a 1 kHz calibrator or 250 Hz pistonphone gives). Room noise fails.
+  function calCheck(meanDb, fine, ref) {
+    const keep = ' Calibration not changed.';
+    if (!(meanDb >= CAL_MIN_DBFS)) return { ok: false, msg: `Too quiet for a calibrator (input ${meanDb < -200 ? 'silent' : meanDb.toFixed(1) + ' dBFS'}). Fit the calibrator to the mic and switch it on.` + keep };
+    if (meanDb > CAL_MAX_DBFS) return { ok: false, msg: `Input overloaded (${meanDb.toFixed(1)} dBFS). Lower the input gain and try again.` + keep };
+    let tot = 0, pk = 0; for (let i = 0; i < fine.length; i++) { tot += fine[i]; if (fine[i] > fine[pk]) pk = i; }
+    let near = 0; for (let i = Math.max(0, pk - 4); i <= Math.min(fine.length - 1, pk + 4); i++) near += fine[i];
+    const share = tot > 0 ? near / tot : 0;
+    if (share < 0.8) return { ok: false, share, msg: `That is not a steady calibrator tone (${Math.round(share * 100)}% at one frequency). Use a ${ref} dB calibrator on the mic, in a quiet room.` + keep };
+    return { ok: true, share, off: Math.round((ref - meanDb) * 10) / 10 };
   }
   function uiCal() {
     $('#calOffTxt').textContent = S.calOffset.toFixed(1) + ' dB';
@@ -948,7 +967,7 @@
     }));
     const lv = $('#genLevel'); lv.addEventListener('input', () => { S.genLevel = Number(lv.value); save(); applyGenLevel(); uiGen(); });
     $('#genPlay').addEventListener('click', () => (A.genPlaying ? genStop() : genStart()));
-    $$('[data-cal]').forEach(b => b.addEventListener('click', () => { S.calOffset = Math.round((S.calOffset + Number(b.dataset.cal)) * 10) / 10; S.calDate = null; save(); uiCal(); resetPeaks(); }));
+    $$('[data-cal]').forEach(b => b.addEventListener('click', () => { S.calOffset = clamp(Math.round((S.calOffset + Number(b.dataset.cal)) * 10) / 10, S.calRef - CAL_MAX_DBFS, S.calRef - CAL_MIN_DBFS); S.calDate = null; save(); uiCal(); resetPeaks(); }));
     $('#calBtn').addEventListener('click', startCal);
     $('#calResetBtn').addEventListener('click', () => { S.calOffset = DEFAULTS.calOffset; S.calDate = null; save(); uiCal(); resetAll(); toast('Default offset restored (120.0 dB).'); });
     $('#devSelect').addEventListener('change', e => { S.deviceId = e.target.value; save(); if (A.src === 'mic') enableMic(); });
@@ -979,8 +998,9 @@
     if (Q.get('play') === '1' && isPro()) genStart();
     if (warm > 0) { for (let t = 0; t < warm; t += 1 / 60) process(1 / 60); if (Q.has('freeze')) $('#freezeBtn').click(); }
     if (Q.get('mic') === '1') enableMic();
+    if (calResetFrom !== null) setTimeout(() => toast(`Calibration reset to default. The saved offset (${calResetFrom.toFixed(1)} dB) came from a reading that was not a calibrator. Recalibrate in Settings.`), 600);
     requestAnimationFrame(t => { last = t; requestAnimationFrame(frame); });
   }
-  window.PocketRTA = { smaartFile, S, A, R, L, G, BANDS, isPro, show, enableMic, genStart, genStop, resetAll };
+  window.PocketRTA = { calCheck, smaartFile, S, A, R, L, G, BANDS, isPro, show, enableMic, genStart, genStop, resetAll };
   init();
 })();

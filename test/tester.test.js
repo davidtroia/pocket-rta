@@ -86,12 +86,12 @@ const STUB = owned => `window.PocketRTANative = { price: '$1.99', isPro: async (
   await p.evaluate(() => { window.oldStream = PocketRTA.A.stream; PocketRTA.A.stream.getAudioTracks()[0].dispatchEvent(new Event('ended')); });
   await p.waitForTimeout(100);
   ok('in the background, no "disconnected" message', !/disconnected/.test((await mic(p)).toast));
-  await setHidden(p, false); await p.waitForTimeout(800); let m = await mic(p);
+  await setHidden(p, false); await p.waitForTimeout(1500); let m = await mic(p);
   ok('back in the app: mic reopened (ended in background)', m.src === 'mic' && m.live && await p.evaluate(() => PocketRTA.A.stream !== window.oldStream), JSON.stringify(m));
   // iOS stops the track without an event: found and reopened on return.
   await setHidden(p, true);
   await p.evaluate(() => { window.oldStream = PocketRTA.A.stream; PocketRTA.A.stream.getAudioTracks()[0].stop(); });
-  await setHidden(p, false); await p.waitForTimeout(1500); m = await mic(p);
+  await setHidden(p, false); await p.waitForTimeout(2000); m = await mic(p);
   ok('back in the app: mic reopened (stopped silently)', m.src === 'mic' && m.live && await p.evaluate(() => PocketRTA.A.stream !== window.oldStream), JSON.stringify(m));
   // A working mic is left alone.
   await p.evaluate(() => { window.oldStream = PocketRTA.A.stream; });
@@ -104,6 +104,21 @@ const STUB = owned => `window.PocketRTANative = { price: '$1.99', isPro: async (
   await p.click('#srcChip'); await p.waitForTimeout(400);
   await p.evaluate(() => PocketRTA.A.stream.getAudioTracks()[0].dispatchEvent(new Event('ended'))); await p.waitForTimeout(100); m = await mic(p);
   ok('mic lost while in the app: SIM, with a message', m.src === 'sim' && /disconnected/.test(m.toast), JSON.stringify(m));
+  // iOS leaves the audio engine "interrupted" and it never comes back: tapping MIC replaces the engine.
+  await p.evaluate(() => { const c = PocketRTA.A.ctx; window.oldCtx = c; Object.defineProperty(c, 'state', { configurable: true, get: () => 'interrupted' }); c.resume = () => new Promise(() => {}); });
+  await p.click('#srcChip'); await p.waitForTimeout(1200); m = await mic(p);
+  ok('stuck audio engine: tapping MIC still starts the mic', m.src === 'mic' && m.live, JSON.stringify(m));
+  ok('stuck audio engine: replaced by a working one', await p.evaluate(() => PocketRTA.A.ctx !== window.oldCtx && PocketRTA.A.ctx.state !== 'interrupted'));
+  // The same, found on return to the app with no tap.
+  await p.evaluate(() => { const c = PocketRTA.A.ctx; window.oldCtx = c; Object.defineProperty(c, 'state', { configurable: true, get: () => 'interrupted' }); c.resume = () => new Promise(() => {}); });
+  await setHidden(p, true); await setHidden(p, false); await p.waitForTimeout(2000); m = await mic(p);
+  ok('stuck audio engine on return: mic back without a tap', m.src === 'mic' && m.live && await p.evaluate(() => PocketRTA.A.ctx !== window.oldCtx), JSON.stringify(m));
+  // iOS refuses the mic once while handing it back ("could not start audio source"): one retry gets it.
+  await p.click('#srcChip'); await p.waitForTimeout(200);
+  await p.evaluate(() => { const md = navigator.mediaDevices, orig = md.getUserMedia.bind(md); let n = 0;
+    md.getUserMedia = c => (n++ === 0 ? Promise.reject(new DOMException('Could not start audio source', 'NotReadableError')) : orig(c)); });
+  await p.click('#srcChip'); await p.waitForTimeout(1800); m = await mic(p);
+  ok('mic refused once ("could not start audio source"): the retry gets it', m.src === 'mic' && m.live, JSON.stringify(m));
   ok('no page errors', p.errs.length === 0, p.errs.join('|'));
   await p.close();
 

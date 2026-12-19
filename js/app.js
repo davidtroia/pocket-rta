@@ -130,8 +130,34 @@
     return ctx;
   }
 
+  // iOS can leave the audio engine "interrupted" after the app was in the background (or after a call, Siri or an
+  // alarm), and WebKit does not always bring it back. A stuck engine delivers no sound, so even a fresh mic stays
+  // silent on it: replace it with a new one.
+  async function liveCtx() {
+    let ctx = ensureCtx(); if (!ctx) return null;
+    if (ctx.state !== 'running') { try { await Promise.race([ctx.resume(), new Promise(r => setTimeout(r, 300))]); } catch (e) { /* checked below */ } }
+    if (ctx.state === 'interrupted' || ctx.state === 'closed' || (NATIVE && ctx.state !== 'running')) {
+      if (A.genPlaying) genStop();
+      disableMic(true);
+      try { ctx.close(); } catch (e) { /* already closed */ }
+      A.ctx = null; A.buffers = {}; ctx = ensureCtx();
+    }
+    return ctx;
+  }
+  // Opening the mic right after the app comes back can fail once while iOS hands the mic back ("could not start
+  // audio source"). Try once more before giving up. A plain "no" to the permission is not retried when the user tapped.
+  async function openMic(constraints, quiet) {
+    try { return await navigator.mediaDevices.getUserMedia(constraints); }
+    catch (e) {
+      if (e && e.name === 'NotAllowedError' && !quiet) throw e;
+      if (e && (e.name === 'OverconstrainedError' || e.name === 'NotFoundError')) throw e;
+      await new Promise(r => setTimeout(r, 600));
+      return navigator.mediaDevices.getUserMedia(constraints);
+    }
+  }
+
   async function enableMic(quiet) {
-    const ctx = ensureCtx(); if (!ctx) return;
+    const ctx = await liveCtx(); if (!ctx) return;
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { toast('Microphone access needs HTTPS or localhost. Using the simulated signal.'); return; }
     try {
       const audio = { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: { ideal: 1 } };
@@ -140,10 +166,10 @@
       if (S.deviceId) {
         // iOS gives microphones new ids after a reinstall or update, so a saved pick can name a mic that no longer
         // exists ("Invalid constraint"). Forget it and fall back to the default mic rather than failing.
-        try { stream = await navigator.mediaDevices.getUserMedia({ audio: { ...audio, deviceId: { exact: S.deviceId } } }); }
+        try { stream = await openMic({ audio: { ...audio, deviceId: { exact: S.deviceId } } }, quiet); }
         catch (e) { if (e && e.name === 'NotAllowedError') throw e; S.deviceId = ''; save(); lostPick = true; }
       }
-      if (!stream) stream = await navigator.mediaDevices.getUserMedia({ audio });
+      if (!stream) stream = await openMic({ audio }, quiet);
       if (lostPick) setTimeout(() => toast('The microphone picked in Settings is no longer available. Using the default microphone.'), 1600);
       if (NATIVE && NATIVE.prepareAudio) await NATIVE.prepareAudio();   // WebKit can change the session when capture starts
       disableMic(true);
@@ -774,7 +800,7 @@
   let toastT = 0;
   function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 3600); }
 
-  // ---- first-launch tip: points at the MIC/SIM button until the person starts the mic or taps Got it. Shown once. ----
+  // ---- start tip: points at the MIC/SIM button each time the app opens on SIM, until the person starts the mic or taps anywhere ----
   function placeStartTip() {
     const tip = $('#startTip'); if (tip.hidden) return;
     const app = tip.offsetParent || document.body, a = app.getBoundingClientRect(), c = $('#srcChip').getBoundingClientRect();
@@ -783,18 +809,20 @@
     $('#startTipArrow').style.left = (c.left + c.width / 2 - a.left - left - 6) + 'px';
   }
   function showStartTip() {
-    if (S.seenStartTip || A.src === 'mic' || Q.has('shot') || Q.has('notip')) return;
+    if (A.src === 'mic' || Q.has('shot') || Q.has('notip')) return;   // every launch that starts on SIM
     $('#startTip').hidden = false; $('#srcChip').classList.add('tip-on'); placeStartTip();
   }
   function hideStartTip() {
-    const tip = $('#startTip'); if (tip.hidden && S.seenStartTip) return;
+    const tip = $('#startTip'); if (tip.hidden) return;
     tip.hidden = true; $('#srcChip').classList.remove('tip-on'); S.seenStartTip = true; save();
   }
   function setSource(src) {
     A.src = src; if (src === 'mic') hideStartTip();
     const chip = $('#srcChip'); chip.classList.toggle('mic', src === 'mic');
-    $('#srcLabel').textContent = src === 'mic' ? 'MIC' : 'SIM';
-    $('#micToggle').textContent = src === 'mic' ? 'Use simulated signal' : 'Use microphone';
+    $('#srcLabel').textContent = 'MIC';   // one button: gray and unlit when off, lit green when on
+    chip.setAttribute('aria-pressed', String(src === 'mic'));
+    chip.setAttribute('aria-label', src === 'mic' ? 'Microphone on. Tap to turn it off.' : 'Microphone off. Tap to turn it on.');
+    $('#micToggle').textContent = src === 'mic' ? 'Turn off microphone' : 'Turn on microphone';
     $('#micToggle').classList.toggle('accent', src !== 'mic');
     updateInputInfo(); uiCal();
   }

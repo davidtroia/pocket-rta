@@ -454,3 +454,11 @@ body.framed .tabbar,body.status .tabbar{height:62px;padding:0 4px;margin-bottom:
 @keyframes tipIn{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
 @keyframes tipPulse{0%,100%{box-shadow:0 0 0 2px rgba(43,179,232,.9)}50%{box-shadow:0 0 0 6px rgba(43,179,232,.25)}}
 @media (prefers-reduced-motion:reduce){.start-tip,.src-chip.tip-on{animation:none}}
+
+/* MIC button: clearly off (gray, hollow dot) on the demo signal; lit green when the microphone is on */
+.src-chip{transition:background .2s,color .2s,box-shadow .2s}
+.src-chip:not(.mic){color:var(--mute);background:var(--panel2)}
+.src-chip:not(.mic) .src-dot{background:transparent;border:1.5px solid var(--mute);box-shadow:none;width:8px;height:8px;border-radius:50%}
+.src-chip.mic{color:var(--green);background:rgba(48,209,88,.16);box-shadow:0 0 0 1px rgba(48,209,88,.55),0 0 16px rgba(48,209,88,.35)}
+.src-chip.mic .src-dot{background:var(--green);box-shadow:0 0 8px var(--green);border:0;width:8px;height:8px;border-radius:50%}
+.src-chip.tip-on:not(.mic){color:var(--text)}

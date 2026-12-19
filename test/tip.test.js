@@ -41,7 +41,8 @@ const tipState = p => p.evaluate(() => {
     await p.click('#startTipOk');
     let s = await tipState(p); ok('Got it hides it and stops the glow', !s.shown && !s.glow && s.seen);
     await p.goto(url('')); await p.waitForTimeout(300);
-    s = await tipState(p); ok('never shows again after reopening', !s.shown);
+    s = await tipState(p); ok('shows again the next time the app opens on SIM', s.shown && s.glow);
+    await p.click('#srcChip').catch(() => {}); s = await tipState(p); ok('tapping SIM / MIC hides it', !s.shown);
     await c.close();
 
     c = await b.newContext({ viewport: { width: 390, height: 844 } }); p = await c.newPage();

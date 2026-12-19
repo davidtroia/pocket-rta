@@ -33,8 +33,8 @@
         </div>
         <div class="top-right">
           <div class="inmeter-wrap" title="Input peak level (dBFS)"><span class="inmeter-k">IN</span><div class="inmeter"><div class="inmeter-fill" id="inFill"></div></div></div>
-          <button class="src-chip" id="srcChip" type="button" aria-label="Input source">
-            <span class="src-dot"></span><span id="srcLabel">SIM</span>
+          <button class="src-chip" id="srcChip" type="button" aria-pressed="false" aria-label="Microphone off. Tap to turn it on.">
+            <span class="src-dot"></span><span id="srcLabel">MIC</span>
           </button>
         </div>
       </header>
@@ -185,7 +185,7 @@
               <div class="row"><span>Analyzer</span><b id="setFFT">8192-pt FFT · Blackman</b></div>
               <div class="row"><span>Channels</span><b id="setCh">—</b></div>
               <div class="row"><span>Processing</span><b>Raw · AGC/AEC/NS off</b></div>
-              <div class="row row-btn"><button class="btn wide accent" id="micToggle" type="button">Use microphone</button></div>
+              <div class="row row-btn"><button class="btn wide accent" id="micToggle" type="button">Turn on microphone</button></div>
             </div>
 
             <h3 class="set-h">Calibration</h3>
@@ -238,7 +238,7 @@
       <div class="start-tip" id="startTip" role="dialog" aria-labelledby="startTipTitle" aria-describedby="startTipText" hidden>
         <span class="start-tip-arrow" id="startTipArrow"></span>
         <b id="startTipTitle">Start here</b>
-        <p id="startTipText">Tap <span class="start-tip-key">SIM</span> to turn on the microphone. Until then you're seeing a built-in test signal.</p>
+        <p id="startTipText">Tap <span class="start-tip-key">MIC</span> to turn on the microphone. Until then you're seeing a built-in demo signal.</p>
         <button class="start-tip-ok" id="startTipOk" type="button">Got it</button>
       </div>
       <div class="sheet" id="proSheet" role="dialog" aria-modal="true" aria-labelledby="proTitle" hidden>

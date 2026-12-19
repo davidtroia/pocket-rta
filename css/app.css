@@ -173,8 +173,7 @@ input[type=range]::-moz-range-thumb{width:20px;height:20px;border-radius:50%;bac
 .calprog div{height:100%;width:0;background:linear-gradient(90deg,var(--teal),var(--lav))}
 .note{margin:0;padding:10px 14px 13px;font-size:12px;line-height:1.5;color:var(--mute);border-top:1px solid var(--line)}
 .about{display:flex;flex-direction:column;align-items:center;padding:22px 16px 18px;text-align:center;background:linear-gradient(180deg,#0E151F,#0A0F16)}
-.about-icon{width:72px;height:72px;border-radius:17px;box-shadow:0 8px 28px rgba(26,143,192,.25)}
-.about-name{margin-top:12px;font-family:Montserrat,var(--ui);font-weight:700;font-size:21px}
+.about-name{margin-top:0;font-family:Montserrat,var(--ui);font-weight:700;font-size:21px}
 .about-by{margin-top:3px;font-size:13px;color:var(--dim)}
 .about-ver{margin-top:8px;font:500 12px/1 var(--mono);color:var(--steel)}
 .about-logo{width:150px;height:auto;margin-top:20px;opacity:.95}
@@ -229,7 +228,6 @@ body{letter-spacing:-.006em;font-feature-settings:"tnum" 1,"ss01" 0}
 .tag{background:#2BB3E8;color:#04080C}
 .src-dot{box-shadow:none;border-radius:0;width:6px;height:6px}
 .about{background:var(--panel)}
-.about-icon{border-radius:14px;box-shadow:none}
 .brand-name{font-weight:600;letter-spacing:.01em}
 .tabbar{background:#04070A}
 .tabbar button{font-weight:500;letter-spacing:.04em;text-transform:uppercase;font-size:9.5px}
@@ -396,7 +394,6 @@ input[type=range]::-moz-range-thumb{width:26px;height:26px;border-radius:50%;bac
 .calprog div{background:var(--sig)}
 .note{border-top:1px solid var(--line);color:var(--mute);font-size:12.5px}
 .about{background:var(--panel)}
-.about-icon{border-radius:17px;box-shadow:0 10px 30px rgba(0,0,0,.6)}
 .about-name{font-family:var(--ui);font-weight:600;letter-spacing:-.03em;font-size:22px}
 .about-ver{font:500 12px/1 var(--ui);color:var(--mute)}
 

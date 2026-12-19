@@ -71,7 +71,7 @@ const STUB = owned => `window.PocketRTANative = { price: '$1.99', isPro: async (
   for (const page of ['privacy.html', 'support.html']) {
     const c = await ctx(); const pg = await c.newPage();
     const res = await pg.goto(url.replace('index.html', page));
-    ok(page + ' is served', res && res.ok() && /Balance Digital LLC/.test(await pg.textContent('body')));
+    ok(page + ' is served', res && res.ok() && /Balance Digital LLC/.test(await pg.textContent('body')) && /support@balancedigitalllc\.com/.test(await pg.textContent('body')));
     await pg.close(); await c.close();
   }
 

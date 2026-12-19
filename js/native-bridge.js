@@ -18,7 +18,6 @@
     isPro: async () => !!((await call('isPro')) || {}).pro,
     buyPro: async () => !!((await call('buy')) || {}).pro,
     restorePro: async () => !!((await call('restore')) || {}).pro,
-    isTestFlight: async () => { try { return !!((await call('isTestFlight')) || {}).testFlight; } catch (e) { return false; } },
   };
   call('getProduct').then(r => { if (r && r.price) N.price = r.price; }).catch(() => {});
   window.PocketRTANative = N;

@@ -13,8 +13,7 @@ public class ProPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "getProduct", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "isPro", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "buy", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "restore", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "isTestFlight", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "restore", returnType: CAPPluginReturnPromise)
     ]
 
     /// Must match the product created in App Store Connect.
@@ -55,12 +54,6 @@ public class ProPlugin: CAPPlugin, CAPBridgedPlugin {
                 call.reject("Could not load the product.")
             }
         }
-    }
-
-    /// True only in a TestFlight install: its receipt is a sandbox receipt. An App Store install has a normal
-    /// receipt, so the tester-only Free/Pro preview in the web layer never appears for customers.
-    @objc func isTestFlight(_ call: CAPPluginCall) {
-        call.resolve(["testFlight": Bundle.main.appStoreReceiptURL?.lastPathComponent == "sandboxReceipt"])
     }
 
     @objc func isPro(_ call: CAPPluginCall) {

@@ -60,25 +60,30 @@ public class ProPlugin: CAPPlugin, CAPBridgedPlugin {
         Task { call.resolve(["pro": await owned()]) }
     }
 
+    /// Resolves { pro, status }. status: "purchased", "pending" (Ask to Buy or Apple still confirming), "cancelled",
+    /// "unverified" or "unavailable". The web app shows a message for each, and keeps checking isPro for a while after,
+    /// so a purchase Apple finishes late still unlocks Pro.
     @objc func buy(_ call: CAPPluginCall) {
         Task {
             do {
                 guard let product = try await Product.products(for: [productID]).first else {
-                    call.reject("The product is not available.")
+                    call.resolve(["pro": false, "status": "unavailable"])
                     return
                 }
                 switch try await product.purchase() {
                 case .success(let verification):
                     if case .verified(let transaction) = verification {
                         await transaction.finish()
-                        call.resolve(["pro": true])
+                        call.resolve(["pro": true, "status": "purchased"])
                     } else {
-                        call.resolve(["pro": false])
+                        call.resolve(["pro": false, "status": "unverified"])
                     }
-                case .userCancelled, .pending:
-                    call.resolve(["pro": false])
+                case .pending:
+                    call.resolve(["pro": false, "status": "pending"])
+                case .userCancelled:
+                    call.resolve(["pro": false, "status": "cancelled"])
                 @unknown default:
-                    call.resolve(["pro": false])
+                    call.resolve(["pro": await owned(), "status": "unverified"])
                 }
             } catch {
                 call.reject("The purchase did not complete.")

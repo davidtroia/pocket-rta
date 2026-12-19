@@ -16,7 +16,8 @@
   const N = {
     price: undefined,                                    // the store's localized price, filled in once loaded
     isPro: async () => !!((await call('isPro')) || {}).pro,
-    buyPro: async () => !!((await call('buy')) || {}).pro,
+    // { pro, status }: status is purchased, pending (waiting for Apple), cancelled, unverified or unavailable
+  buyPro: async () => { const r = (await call('buy')) || {}; return { pro: !!r.pro, status: r.status || (r.pro ? 'purchased' : 'cancelled') }; },
     restorePro: async () => !!((await call('restore')) || {}).pro,
   };
   call('getProduct').then(r => { if (r && r.price) N.price = r.price; }).catch(() => {});

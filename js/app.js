@@ -102,12 +102,14 @@
   function analyserToFine(an, map, out, gain) {
     an.getFloatFrequencyData(map.db);
     const db = map.db, lin = map.lin;
-    for (let k = 0; k < map.nb; k++) { const v = db[k]; lin[k] = v > -200 ? Math.exp(v * LN10_10) : 0; }
+    let bad = 0;
+    for (let k = 0; k < map.nb; k++) { const v = db[k]; if (v !== v || v === Infinity) { bad++; lin[k] = 0; } else lin[k] = v > -200 ? Math.exp(v * LN10_10) : 0; }
     for (let i = 0; i < NF; i++) {
       let s = 0; const st = map.start[i], o = map.off[i], c = map.count[i];
       for (let j = 0; j < c; j++) s += lin[st + j] * map.w[o + j];
       out[i] = s * gain;
     }
+    return bad;
   }
 
   // ---------------- audio state ----------------
@@ -175,9 +177,7 @@
       disableMic(true);
       A.stream = stream;
       A.micNode = ctx.createMediaStreamSource(stream);
-      A.anMain = ctx.createAnalyser(); A.anMain.fftSize = 8192; A.anMain.smoothingTimeConstant = 0; A.anMain.minDecibels = -160; A.anMain.maxDecibels = 0;
-      A.anSpl = ctx.createAnalyser(); A.anSpl.fftSize = 2048; A.anSpl.smoothingTimeConstant = 0; A.anSpl.minDecibels = -160; A.anSpl.maxDecibels = 0;
-      A.micNode.connect(A.anMain); A.micNode.connect(A.anSpl);
+      makeAnalysers(ctx);
       A.mapMain = buildMap(8192, ctx.sampleRate);
       buildSplWeights(ctx.sampleRate);
       const tr = stream.getAudioTracks()[0];
@@ -191,6 +191,7 @@
       });
       setSource('mic');
       resetAll();
+      SIL.t = 0; SIL.ok = 0; if (!quiet) SIL.tries = 0;   // a tap on MIC starts the silence check afresh
       listDevices();
       if (!quiet) toast('Microphone active' + (A.deviceLabel ? ': ' + A.deviceLabel : '') + '.');
     } catch (err) {
@@ -211,6 +212,11 @@
       const tr = A.stream && A.stream.getAudioTracks()[0];
       if (!tr || tr.readyState !== 'live' || tr.muted || (A.ctx && A.ctx.state !== 'running')) enableMic(true);
     }, 700);
+  }
+  function makeAnalysers(ctx) {
+    A.anMain = ctx.createAnalyser(); A.anMain.fftSize = 8192; A.anMain.smoothingTimeConstant = 0; A.anMain.minDecibels = -160; A.anMain.maxDecibels = 0;
+    A.anSpl = ctx.createAnalyser(); A.anSpl.fftSize = 2048; A.anSpl.smoothingTimeConstant = 0; A.anSpl.minDecibels = -160; A.anSpl.maxDecibels = 0;
+    A.micNode.connect(A.anMain); A.micNode.connect(A.anSpl);
   }
   function disableMic(silent) {
     if (A.stream) A.stream.getTracks().forEach(t => t.stop());
@@ -427,17 +433,51 @@
   function resetSPL() { L.init = false; L.T = 0; for (const w of W3) L.E[w] = 0; L.histI = 0; L.histCount = 0; L.histAcc = 0; }
   function resetAll() { resetRTA(); resetSPL(); }
 
+  // iOS can hand the mic back after the app was in the background looking "on" but sending pure digital silence
+  // (every sample exactly zero). A working microphone never does that, even in a silent room, so after 1.5 s of it
+  // the mic is reopened, as turning MIC off and on does. Three tries, then the user is told.
+  const SIL = { t: 0, tries: 0, ok: 0, busy: false };
+  // A few corrupt samples as iOS hands the mic back can leave WebKit's analysers returning "not a number" for good
+  // (each frame is mixed with the last one), while the raw input (the IN meter) is fine: the graph goes blank. Swap in
+  // fresh analysers on the same mic, as turning MIC off and on does. If that does not hold, reopen the mic.
+  const BAD = { t: 0, swaps: 0, ok: 0 };
+  function watchAnalysers(bad, dt) {
+    if (!bad) { BAD.t = 0; if ((BAD.ok += dt) > 10) BAD.swaps = 0; return; }
+    BAD.ok = 0;
+    if ((BAD.t += dt) < 0.25 || SIL.busy) return;
+    BAD.t = 0;
+    if (BAD.swaps++ < 2 && A.ctx && A.micNode) {
+      try { A.micNode.disconnect(); } catch (e) { /* already */ }
+      makeAnalysers(A.ctx); resetAll();
+    } else { BAD.swaps = 0; SIL.busy = true; enableMic(true).finally(() => { SIL.busy = false; }); }
+  }
+  function watchSilence(pk, dt) {
+    if (document.hidden || SIL.busy) { SIL.t = 0; return; }
+    if (pk > 0) { SIL.t = 0; if ((SIL.ok += dt) > 10) SIL.tries = 0; return; }
+    SIL.ok = 0;
+    if ((SIL.t += dt) < 1.5) return;
+    SIL.t = 0;
+    if (SIL.tries >= 3) {
+      if (SIL.tries++ === 3) toast("The microphone isn't sending any sound. Close other apps that use it, then turn MIC off and on.");
+      return;
+    }
+    SIL.tries++; SIL.busy = true;
+    enableMic(true).finally(() => { SIL.busy = false; SIL.t = 0; });
+  }
+
   function process(dt) {
     const cal = dbToP(S.calOffset);
     let pZ, pA, pC;
     if (A.src === 'mic' && A.anMain) {
-      analyserToFine(A.anMain, A.mapMain, RAW, 1);
+      let bad = analyserToFine(A.anMain, A.mapMain, RAW, 1);
       A.anSpl.getFloatFrequencyData(A.splBuf);
       let z = 0, a = 0, c = 0; const b = A.splBuf, wz = A.splW.Z, wa = A.splW.A, wc = A.splW.C;
-      for (let k = 1; k < b.length; k++) { const v = b[k]; if (v < -200) continue; const p = Math.exp(v * LN10_10); z += p * wz[k]; a += p * wa[k]; c += p * wc[k]; }
+      for (let k = 1; k < b.length; k++) { const v = b[k]; if (v !== v || v === Infinity) { bad++; continue; } if (v < -200) continue; const p = Math.exp(v * LN10_10); z += p * wz[k]; a += p * wa[k]; c += p * wc[k]; }
+      watchAnalysers(bad, dt);
       pZ = z; pA = a; pC = c;
       A.anSpl.getFloatTimeDomainData(A.td); let pk = 0; for (let i = 0; i < A.td.length; i++) { const v = Math.abs(A.td[i]); if (v > pk) pk = v; }
       L.inPeak = Math.max(20 * Math.log10(pk + 1e-9), L.inPeak - 30 * dt);
+      watchSilence(pk, dt);
     } else {
       simStep(dt, RAW);
       pZ = 0; pA = 0; pC = 0;
@@ -460,6 +500,7 @@
       const bands = curBands();
       for (let b = 0; b < bands.length; b++) {
         let s = 0; for (let i = bands[b].i0; i < bands[b].i1; i++) s += R.avg[i];
+        if (!Number.isFinite(s)) { resetRTA(); R.avg.fill(0); break; }
         const db = pToDb(s * cal); R.disp[b] = db; if (db > R.peak[b]) R.peak[b] = db;
       }
     }

@@ -119,6 +119,27 @@ const STUB = owned => `window.PocketRTANative = { price: '$1.99', isPro: async (
     md.getUserMedia = c => (n++ === 0 ? Promise.reject(new DOMException('Could not start audio source', 'NotReadableError')) : orig(c)); });
   await p.click('#srcChip'); await p.waitForTimeout(1800); m = await mic(p);
   ok('mic refused once ("could not start audio source"): the retry gets it', m.src === 'mic' && m.live, JSON.stringify(m));
+  // The reported case, part 1: the IN meter moves but the graph is blank, because the analysers return "not a number".
+  await p.evaluate(() => { window.oldStream = PocketRTA.A.stream; window.oldAn = PocketRTA.A.anMain;
+    PocketRTA.A.anMain.getFloatFrequencyData = a => a.fill(NaN); PocketRTA.A.anSpl.getFloatFrequencyData = a => a.fill(NaN); });
+  await p.waitForTimeout(1500);
+  const an = await p.evaluate(() => ({ swapped: PocketRTA.A.anMain !== window.oldAn, sameMic: PocketRTA.A.stream === window.oldStream,
+    finite: Array.from(PocketRTA.R.avg).every(Number.isFinite), shows: Array.from(PocketRTA.R.disp).some(v => v > -200) }));
+  ok('graph blank with the meter moving: fresh analysers swapped in on the same mic', an.swapped && an.sameMic, JSON.stringify(an));
+  ok('the graph shows the mic again (no "not a number" left in the averages)', an.finite && an.shows, JSON.stringify(an));
+  // Part 2: back in the app, MIC is on but iOS sends pure digital silence. The app reopens the mic itself.
+  await p.evaluate(() => { window.oldStream = PocketRTA.A.stream; PocketRTA.A.anSpl.getFloatTimeDomainData = a => a.fill(0); });
+  await p.waitForTimeout(3500); m = await mic(p);
+  ok('MIC on but pure silence: the mic is reopened without a tap', m.src === 'mic' && m.live && await p.evaluate(() => PocketRTA.A.stream !== window.oldStream), JSON.stringify(m));
+  await p.waitForTimeout(2500);
+  ok('a working mic after the reopen is left alone', await p.evaluate(() => { const s = PocketRTA.A.stream; return new Promise(r => setTimeout(() => r(PocketRTA.A.stream === s), 2500)); }));
+  // A mic that stays silent no matter what: three tries, then the user is told, and no endless restarts.
+  await p.evaluate(() => { AnalyserNode.prototype.getFloatTimeDomainData = function (a) { a.fill(0); }; window.opens = 0;
+    const md = navigator.mediaDevices, orig = md.getUserMedia.bind(md); md.getUserMedia = c => { window.opens++; return orig(c); }; });
+  await p.waitForTimeout(12000); m = await mic(p);
+  const opens = await p.evaluate(() => window.opens);
+  ok('always silent: at most three automatic reopens', opens <= 3, String(opens));
+  ok('always silent: the user is told what to do', /isn't sending any sound/.test(m.toast), m.toast);
   ok('no page errors', p.errs.length === 0, p.errs.join('|'));
   await p.close();
 

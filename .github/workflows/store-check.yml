@@ -1,9 +1,15 @@
 name: Store check
 
 # Reads App Store Connect with the TestFlight workflow's API key: is the app record there, and is the Pro in-app
-# purchase (com.balancedigitalllc.pocketrta.pro) created as a non-consumable and ready? Changes nothing.
+# purchase (com.balancedigitalllc.pocketrta.pro) created as a non-consumable and ready? Changes nothing unless
+# dispatched with apply_listing, which writes only the privacy URL, support URL and App Review contact email.
 on:
   workflow_dispatch:
+    inputs:
+      apply_listing:
+        description: 'Write the Privacy Policy URL, Support URL and App Review contact email (otherwise only read them)'
+        type: boolean
+        default: false
   pull_request:
     branches: [main]
     paths: ['.github/workflows/store-check.yml']
@@ -135,6 +141,91 @@ jobs:
                       text = ((log.get("data") or {}).get("attributes") or {}).get("logText") if c2 == 200 else None
                       if text:
                           open(os.path.join(out, f"{kind}-{n:02d}-crash.txt"), "w").write(text); print("  crash log saved")
+          PY
+
+      - name: App Store listing (privacy URL, support URL, review contact email)
+        env:
+          APPLY: ${{ inputs.apply_listing }}
+        run: |
+          # Reads the listing fields; writes them only when dispatched with apply_listing. Never submits anything.
+          # Logs are public: contact names and phone numbers are reported as set / not set, never printed.
+          python3 - <<'PY'
+          import base64, json, os, subprocess, time, urllib.request, urllib.error
+          BUNDLE = "com.balancedigitalllc.pocketrta"
+          PRIVACY = "https://davidtroia.github.io/pocket-rta/privacy.html"
+          SUPPORT = "https://davidtroia.github.io/pocket-rta/support.html"
+          EMAIL = "support@balancedigitalllc.com"
+          APPLY = os.environ.get("APPLY") == "true"
+          b64 = lambda b: base64.urlsafe_b64encode(b).rstrip(b"=")
+          hdr = b64(json.dumps({"alg": "ES256", "kid": os.environ["ASC_KEY_ID"], "typ": "JWT"}).encode())
+          now = int(time.time())
+          pay = b64(json.dumps({"iss": os.environ["ASC_ISSUER_ID"], "iat": now, "exp": now + 900, "aud": "appstoreconnect-v1"}).encode())
+          der = subprocess.run(["openssl", "dgst", "-sha256", "-sign", os.environ["KEY_PATH"]], input=hdr + b"." + pay, capture_output=True, check=True).stdout
+          i = 2 + (1 if der[1] & 0x80 else 0)
+          def read_int(d, i):
+              n = d[i + 1]; v = d[i + 2:i + 2 + n]; return v.lstrip(b"\0").rjust(32, b"\0"), i + 2 + n
+          r, i = read_int(der, i); s_, i = read_int(der, i)
+          token = (hdr + b"." + pay + b"." + b64(r + s_)).decode()
+          def call(method, path, body=None):
+              req = urllib.request.Request("https://api.appstoreconnect.apple.com" + path, method=method,
+                  data=json.dumps(body).encode() if body else None,
+                  headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"})
+              try:
+                  with urllib.request.urlopen(req, timeout=30) as f:
+                      raw = f.read(); return f.status, (json.loads(raw) if raw else {})
+              except urllib.error.HTTPError as e:
+                  try: return e.code, json.load(e)
+                  except Exception: return e.code, {}
+          def patch(kind, rid, attrs):
+              code, body = call("PATCH", f"/v1/{kind}/{rid}", {"data": {"type": kind, "id": rid, "attributes": attrs}})
+              ok = code == 200
+              print(("  updated " if ok else f"::error::Could not update {kind} (API {code}): ") + (", ".join(attrs) if ok else json.dumps(body)[:400]))
+              return ok
+          print(f"Mode: {'APPLY (writes the listing fields)' if APPLY else 'read only'}")
+          code, body = call("GET", f"/v1/apps?filter[bundleId]={BUNDLE}")
+          app = body["data"][0]["id"]
+          failed = False
+
+          # Privacy Policy URL lives on the app info that is still editable.
+          code, body = call("GET", f"/v1/apps/{app}/appInfos")
+          infos = body.get("data", [])
+          for inf in infos:
+              a = inf["attributes"]; print(f"App info {inf['id']}: state {a.get('state') or a.get('appStoreState')}")
+          editable = [x for x in infos if (x["attributes"].get("state") or x["attributes"].get("appStoreState")) not in ("READY_FOR_DISTRIBUTION", "READY_FOR_SALE", "REPLACED_WITH_NEW_INFO")]
+          if not editable:
+              print("::error::No editable app info found for the Privacy Policy URL."); failed = True
+          for inf in editable[:1]:
+              code, body = call("GET", f"/v1/appInfos/{inf['id']}/appInfoLocalizations")
+              for loc in body.get("data", []):
+                  a = loc["attributes"]; print(f"  {a.get('locale')}: privacy policy URL = {a.get('privacyPolicyUrl')}")
+                  if APPLY and a.get("privacyPolicyUrl") != PRIVACY: failed |= not patch("appInfoLocalizations", loc["id"], {"privacyPolicyUrl": PRIVACY})
+
+          # Support URL and the App Review contact live on the version being prepared.
+          code, body = call("GET", f"/v1/apps/{app}/appStoreVersions?filter[platform]=IOS&limit=10")
+          vers = body.get("data", [])
+          for v in vers:
+              a = v["attributes"]; print(f"Version {a.get('versionString')}: state {a.get('appVersionState') or a.get('appStoreState')}")
+          prep = [v for v in vers if (v["attributes"].get("appStoreState") or "") in ("PREPARE_FOR_SUBMISSION", "DEVELOPER_REJECTED", "REJECTED", "METADATA_REJECTED", "INVALID_BINARY")]
+          if not prep:
+              print("::error::No version in Prepare for Submission. Nothing written for the Support URL or review contact."); failed = True
+          for v in prep[:1]:
+              vid = v["id"]; print(f"Editing version {v['attributes'].get('versionString')}")
+              code, body = call("GET", f"/v1/appStoreVersions/{vid}/build")
+              b = (body.get("data") or {}) if code == 200 else {}
+              print(f"  build selected for review: {(b.get('attributes') or {}).get('version') or 'none'} (left as is)")
+              code, body = call("GET", f"/v1/appStoreVersions/{vid}/appStoreVersionLocalizations")
+              for loc in body.get("data", []):
+                  a = loc["attributes"]; print(f"  {a.get('locale')}: support URL = {a.get('supportUrl')}")
+                  if APPLY and a.get("supportUrl") != SUPPORT: failed |= not patch("appStoreVersionLocalizations", loc["id"], {"supportUrl": SUPPORT})
+              code, body = call("GET", f"/v1/appStoreVersions/{vid}/appStoreReviewDetail")
+              rd = body.get("data") if code == 200 else None
+              if rd:
+                  a = rd["attributes"]
+                  print(f"  App Review contact: email = {a.get('contactEmail')}, first name set {bool(a.get('contactFirstName'))}, last name set {bool(a.get('contactLastName'))}, phone set {bool(a.get('contactPhone'))}")
+                  if APPLY and a.get("contactEmail") != EMAIL: failed |= not patch("appStoreReviewDetails", rd["id"], {"contactEmail": EMAIL})
+              else:
+                  print(f"  App Review contact: not created yet (API {code}). It needs a first name, last name and phone number as well, so it is not created here.")
+          if failed: raise SystemExit(1)
           PY
 
       - name: Upload TestFlight feedback

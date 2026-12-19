@@ -1,7 +1,13 @@
 # Pocket RTA roadmap
 
-## Before the next App Store submission
-- **Remove the TestFlight Free / Pro preview** (build 28). It shows only when the app's receipt is a sandbox receipt, and App Review also installs from the sandbox, so a reviewer would see it and could unlock Pro without buying. Remove the `testerRow` / `testerNote` markup in `index.html`, the `TESTER` / `preview()` code in `js/app.js`, `isTestFlight` in `js/native-bridge.js` and `ios/App/App/ProPlugin.swift`, and `test/tester.test.js`.
+## App Store submission
+The TestFlight Free / Pro preview is removed. App Review installs from the sandbox, so Pro unlocks only after a real purchase.
+
+Still done in App Store Connect, not in the app:
+- Privacy Policy URL and Support URL, once this change is on `main` and GitHub Pages has published `privacy.html` and `support.html`.
+- Screenshots: iPhone with Dynamic Island (medium display) and, because the app runs on iPad, iPad 13-inch.
+- App Privacy answers: Pocket RTA does not collect data.
+- Submit the Pro in-app purchase with the first version. It was `READY_TO_SUBMIT` on December 17, 2026.
 
 ## iCloud sync (on hold)
 

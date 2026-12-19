@@ -16,7 +16,7 @@
   function gauss() { let u = 0; while (u === 0) u = rand(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(6.283185307179586 * rand()); }
 
   // ---------------- settings ----------------
-  const DEFAULTS = { res: 3, weight: 'Z', avg: 'fast', splW: 'A', splT: 'fast', calOffset: 120, calRef: 94, calDate: null, pro: false, geqSet: 28, seenStartTip: false, testerPreview: 'real', scaleV: 2,
+  const DEFAULTS = { res: 3, weight: 'Z', avg: 'fast', splW: 'A', splT: 'fast', calOffset: 120, calRef: 94, calDate: null, pro: false, geqSet: 28, seenStartTip: false, scaleV: 2,
     rtaTop: 120, rtaRange: 80, showLine: true, specSpan: 10, specRange: 60, genType: 'pink', genFreq: 1000, genLevel: -18, sweepDur: 5, deviceId: '' };
   const KEY = 'pocketrta.v1';
   const S = Object.assign({}, DEFAULTS);
@@ -742,20 +742,13 @@
   const NATIVE = window.PocketRTANative || null;
   const GATED = !!NATIVE || Q.get('gate') === '1';
   const PRO_TABS = ['spectro', 'gen'], PRO_RES = [0, 6, 12];   // res 0 is GEQ Assist
-  // TestFlight only: a Free / Pro preview so testers can see both versions without buying (a sandbox purchase is
-  // permanent for that Apple ID). It never changes S.pro, and it does not exist in an App Store install.
-  // Remove before App Store submission: App Review also runs in the sandbox (see ROADMAP.md).
-  let TESTER = GATED && Q.get('tester') === '1';
-  const preview = () => (TESTER ? S.testerPreview : 'real');
-  const isPro = () => !GATED || preview() === 'pro' || (S.pro === true && preview() !== 'free');
+  const isPro = () => !GATED || S.pro === true;
   let proAfter = null;
   function uiPro() {
     const pro = isPro(), price = (NATIVE && NATIVE.price) || '$1.99';
     $$('.tabbar button').forEach(b => b.classList.toggle('pro-lock', !pro && PRO_TABS.includes(b.dataset.tab)));
     $$('[data-key=res] button').forEach(b => b.classList.toggle('pro-lock', !pro && PRO_RES.includes(Number(b.dataset.v))));
-    $('#proGroup').hidden = !GATED; $('#proStatus').textContent = (pro ? 'Pro unlocked' : 'Free') + (preview() !== 'real' ? ' (preview)' : '');
-    $('#testerRow').hidden = $('#testerNote').hidden = !TESTER;
-    $$('#testerSeg button').forEach(b => b.classList.toggle('on', b.dataset.v === preview()));
+    $('#proGroup').hidden = !GATED; $('#proStatus').textContent = pro ? 'Pro unlocked' : 'Free';
     $('#proBuyBtn').hidden = pro; $('#proBuyBtn').textContent = 'Unlock Pro · ' + price; $('#proPrice').textContent = price;
   }
   function setPro(v) { S.pro = !!v; save(); applyPro(); }
@@ -1046,7 +1039,7 @@
     if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) navigator.mediaDevices.addEventListener('devicechange', listDevices);
 
     // screenshot / demo parameters
-    for (const k of Object.keys(DEFAULTS)) if (Q.has(k) && k !== 'calDate' && k !== 'deviceId' && k !== 'pro' && k !== 'testerPreview' && k !== 'scaleV') { const v = Q.get(k); S[k] = typeof DEFAULTS[k] === 'number' ? Number(v) : typeof DEFAULTS[k] === 'boolean' ? v === '1' : v; }
+    for (const k of Object.keys(DEFAULTS)) if (Q.has(k) && k !== 'calDate' && k !== 'deviceId' && k !== 'pro' && k !== 'scaleV') { const v = Q.get(k); S[k] = typeof DEFAULTS[k] === 'number' ? Number(v) : typeof DEFAULTS[k] === 'boolean' ? v === '1' : v; }
     if (!isPro() && PRO_RES.includes(S.res)) S.res = 3;
     if (!isPro() && PRO_TABS.includes(screen)) screen = 'rta';
     syncSegs(); $('#lineBtn').setAttribute('aria-pressed', String(S.showLine));
@@ -1056,12 +1049,6 @@
     $('#proSheetClose').addEventListener('click', closePro); $('#proSheet').addEventListener('click', e => { if (e.target.id === 'proSheet') closePro(); });
     window.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#proSheet').hidden) closePro(); });
     if (NATIVE && NATIVE.isPro) NATIVE.isPro().then(setPro).catch(() => {});
-    if (NATIVE && NATIVE.isTestFlight) NATIVE.isTestFlight().then(t => { if (t) { TESTER = true; applyPro(); } }).catch(() => {});
-    $('#testerSeg').addEventListener('click', e => {
-      const b = e.target.closest('button'); if (!b || !TESTER) return;
-      S.testerPreview = b.dataset.v; save(); applyPro();
-      toast(b.dataset.v === 'real' ? 'Showing your real purchase status.' : `Previewing the ${b.dataset.v === 'pro' ? 'Pro' : 'free'} version.`);
-    });
     const warm = Number(Q.get('prewarm') || 0);
     if (Q.get('play') === '1' && isPro()) genStart();
     if (warm > 0) { for (let t = 0; t < warm; t += 1 / 60) process(1 / 60); if (Q.has('freeze')) $('#freezeBtn').click(); }

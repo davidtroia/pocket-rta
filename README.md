@@ -135,7 +135,7 @@ npx playwright install chromium
 npm test
 ```
 
-`npm test` first checks the SPL meter's DSP in Node (`test/spl.test.js`: weighting filter response against IEC 61672-1 at 44.1 and 48 kHz, time weighting, Max and Leq on synthetic signals). It then runs the real app in Chromium, plays generated WAV files through Chromium's fake microphone and checks the meter state: absolute level and A/C/Z weighting (a −26 dBFS 1 kHz tone must read 94 dB), Leq as an energy average, Fast time weighting on a 100 ms burst (also with the page's CPU throttled 24x, to show the reading does not depend on the frame rate), and 1/3-octave band levels for a tone and for flat noise (including the lowest bands). Fixtures are generated at test time.
+`npm test` runs the app tests in order, including Pro gating and a check that a leftover TestFlight preview setting cannot unlock Pro. The SPL meter tests (`test/dsp.test.js`) check weighting filter response against IEC 61672-1 at 44.1 and 48 kHz, time weighting, Max and Leq on synthetic signals. They then run the real app in Chromium, play generated WAV files through Chromium's fake microphone and check the meter state: absolute level and A/C/Z weighting (a −26 dBFS 1 kHz tone must read 94 dB), Leq as an energy average, Fast time weighting on a 100 ms burst (also with the page's CPU throttled 24x, to show the reading does not depend on the frame rate), and 1/3-octave band levels for a tone and for flat noise (including the lowest bands). Fixtures are generated at test time.
 
 CI runs the tests on every pull request and on `main`. There is no web deployment: the app ships as the iOS app.
 
@@ -143,7 +143,8 @@ CI runs the tests on every pull request and on `main`. There is no web deploymen
 
 The app ships as an iOS app built with Capacitor (`capacitor.config.json`, `ios/`). The web files are packed into the app by `npm run build:web` (copies only what the app loads into `www/`) and `npx cap sync ios`.
 
-- **Bundle ID:** `com.balancedigitalllc.pocketrta`. iPhone only, portrait, dark.
+- **Bundle ID:** `com.balancedigitalllc.pocketrta`. iPhone and iPad, dark. iPhone is portrait; iPad allows portrait and landscape.
+- **Privacy and support:** `privacy.html` and `support.html`. After they are on `main`, GitHub Pages serves them at `https://davidtroia.github.io/pocket-rta/privacy.html` and `https://davidtroia.github.io/pocket-rta/support.html`. Settings → About links to both.
 - **Native pieces** (`ios/App/App/`): `ProPlugin.swift` (the one-time Pro purchase, StoreKit 2; product ID `com.balancedigitalllc.pocketrta.pro`, a non-consumable to create in App Store Connect), `AudioSessionPlugin.swift` (measurement mode and loudspeaker output while the microphone is on), `SharePlugin.swift` (the iOS share sheet for Export), `MainViewController.swift` (registers them; `SceneDelegate.swift` must launch it). `js/native-bridge.js` exposes them to the web app as `window.PocketRTANative`.
 - **CI** (`.github/workflows/ios.yml`) compiles the app for the simulator on every change, unsigned. It proves the project builds, not that purchases or audio work: that needs a real iPhone and an Apple Developer account.
 - **Build on a Mac:** `npm ci && npm run build:web && npx cap sync ios`, open `ios/App/App.xcodeproj`, pick your team under Signing & Capabilities, and run.

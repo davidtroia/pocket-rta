@@ -1,5 +1,5 @@
-// Build 28: fixed RTA scale (120 top, 80 range) with a one-time move for old installs, the TestFlight-only
-// Free / Pro preview, and reopening the mic after the app comes back from the background.
+// Build 28: fixed RTA scale (120 top, 80 range) with a one-time move for old installs, and reopening the mic
+// after the app comes back from the background. A leftover TestFlight preview setting must not unlock Pro.
 const { chromium } = require('playwright');
 const http = require('http'), fs = require('fs'), path = require('path');
 const ROOT = path.resolve(__dirname, '..');
@@ -12,9 +12,9 @@ const server = http.createServer((q, r) => {
 let pass = 0, fail = 0;
 const ok = (name, cond, info = '') => { cond ? pass++ : fail++; console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${info && !cond ? ': ' + info : ''}`); };
 
-// Native purchase bridge stub. owned: the Apple ID really bought Pro. tf: running from TestFlight.
-const STUB = (owned, tf) => `window.PocketRTANative = { price: '$1.99', isPro: async () => ${owned}, buyPro: async () => false,
-  restorePro: async () => false, isTestFlight: async () => ${tf} };`;
+// Native purchase bridge stub. owned: the Apple ID really bought Pro.
+const STUB = owned => `window.PocketRTANative = { price: '$1.99', isPro: async () => ${owned}, buyPro: async () => false,
+  restorePro: async () => false };`;
 
 (async () => {
   await new Promise(r => server.listen(0, '127.0.0.1', r));
@@ -57,40 +57,23 @@ const STUB = (owned, tf) => `window.PocketRTANative = { price: '$1.99', isPro: a
   ok('an Auto value left by build 18 becomes 120', s.top === 120, JSON.stringify(s));
   await p.close();
 
-  console.log('\n== TestFlight Free / Pro preview ==');
-  const st = p => p.evaluate(() => ({ pro: PocketRTA.isPro(), owned: PocketRTA.S.pro, row: !document.getElementById('testerRow').hidden,
-    status: document.getElementById('proStatus').textContent, screen: document.querySelector('.screen.active').dataset.screen }));
-  p = await open({}, STUB(false, false)); let t = await st(p);
-  ok('App Store install: no preview row', !t.row);
-  await p.close();
-  p = await open({ testerPreview: 'pro' }, STUB(false, false)); t = await st(p);
-  ok('App Store install: a saved "pro" preview unlocks nothing', !t.pro && !t.row, JSON.stringify(t));
-  await p.close();
-
-  p = await open({}, STUB(false, true)); await p.evaluate(() => PocketRTA.show('settings')); t = await st(p);
-  ok('TestFlight: preview row shows', t.row);
-  ok('TestFlight, not bought, Real: free', !t.pro && t.status === 'Free', JSON.stringify(t));
-  await p.click('#testerSeg [data-v="pro"]'); t = await st(p);
-  ok('Pro preview unlocks without buying', t.pro && t.status === 'Pro unlocked (preview)', JSON.stringify(t));
-  ok('Pro preview never records a purchase', t.owned === false);
-  await p.click('[data-tab=gen]'); ok('Pro preview: generator opens', (await st(p)).screen === 'gen');
-  await p.evaluate(() => PocketRTA.show('settings')); await p.click('[data-tab=rta]');
-  await p.click('[data-key=res] [data-v="12"]'); ok('Pro preview: 1/12 octave selectable', await p.evaluate(() => PocketRTA.S.res) === 12);
-  await p.evaluate(() => PocketRTA.show('settings')); await p.click('#testerSeg [data-v="free"]'); t = await st(p);
-  ok('Free preview locks Pro again', !t.pro && t.status === 'Free (preview)', JSON.stringify(t));
-  ok('switching to Free drops the Pro resolution back to 1/3', await p.evaluate(() => PocketRTA.S.res) === 3);
-  await p.click('[data-tab=gen]'); ok('Free preview: generator is locked', (await st(p)).screen !== 'gen' && await p.evaluate(() => !document.getElementById('proSheet').hidden));
-  await p.keyboard.press('Escape');
-  await p.goto(url + '?notip=1'); await p.waitForTimeout(400); t = await st(p);
-  ok('the preview choice survives a relaunch', !t.pro && t.status === 'Free (preview)', JSON.stringify(t));
+  console.log('\n== Pro stays tied to the purchase ==');
+  p = await open({ testerPreview: 'pro' }, STUB(false));
+  ok('a leftover preview setting does not unlock Pro', !(await p.evaluate(() => PocketRTA.isPro())));
+  ok('the preview row is gone', await p.evaluate(() => !document.getElementById('testerRow') && !document.getElementById('testerNote')));
+  await p.goto(url + '?notip=1&tester=1&gate=1'); await p.waitForTimeout(300);
+  ok('?tester=1 does not unlock Pro', !(await p.evaluate(() => PocketRTA.isPro())));
+  await p.evaluate(() => PocketRTA.show('settings'));
+  const links = await p.evaluate(() => [...document.querySelectorAll('.about-links a')].map(a => a.getAttribute('href')));
+  ok('About links to Privacy and Support', links.includes('privacy.html') && links.includes('support.html'), links.join(','));
   ok('no page errors', p.errs.length === 0, p.errs.join('|'));
   await p.close();
-
-  p = await open({ testerPreview: 'free' }, STUB(true, true)); t = await st(p);
-  ok('TestFlight, bought, Free preview: shows the free version', !t.pro && t.owned === true, JSON.stringify(t));
-  await p.evaluate(() => PocketRTA.show('settings')); await p.click('#testerSeg [data-v="real"]'); t = await st(p);
-  ok('Real: back to the real purchase (Pro)', t.pro && t.status === 'Pro unlocked', JSON.stringify(t));
-  await p.close();
+  for (const page of ['privacy.html', 'support.html']) {
+    const c = await ctx(); const pg = await c.newPage();
+    const res = await pg.goto(url.replace('index.html', page));
+    ok(page + ' is served', res && res.ok() && /Balance Digital LLC/.test(await pg.textContent('body')));
+    await pg.close(); await c.close();
+  }
 
   console.log('\n== mic after leaving the app and coming back ==');
   const setHidden = (p, h) => p.evaluate(h => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => h });

@@ -89,6 +89,33 @@ const BUY_OK = `localStorage.setItem('stubPro','1'); return true;`;
   p = await open(STUB(`throw new Error('store down');`, 'return false;'));
   await p.click('[data-tab=gen]'); await p.click('#proSheetBuy'); await p.waitForTimeout(200);
   ok('store error: stays locked, no crash', !(await p.evaluate(() => PocketRTA.isPro())) && p.errs.length === 0, p.errs.join('|'));
+  ok('store error: says so, points to Restore', /did not go through/.test(await p.textContent('#toast')));
+
+  // 5b. every purchase outcome is reported, and a purchase Apple finishes late still unlocks Pro (build 32: "nothing happened")
+  p = await open(STUB(`return { pro: false, status: 'cancelled' };`, 'return false;'));
+  await p.click('[data-tab=gen]'); await p.click('#proSheetBuy'); await p.waitForTimeout(200);
+  ok('cancelled: says cancelled, not charged', /cancelled\. You were not charged/.test(await p.textContent('#toast')) && !(await p.evaluate(() => PocketRTA.isPro())));
+  p = await open(STUB(`return { pro: false, status: 'unavailable' };`, 'return false;'));
+  await p.click('[data-tab=gen]'); await p.click('#proSheetBuy'); await p.waitForTimeout(200);
+  ok('unavailable: says Pro cannot be bought right now', /can't be bought/.test(await p.textContent('#toast')));
+  // pending: Apple approves 1 s later; the app notices by itself, with no tap and no relaunch
+  p = await open(STUB(`setTimeout(() => localStorage.setItem('stubPro','1'), 1000); return { pro: false, status: 'pending' };`, 'return false;'));
+  await p.click('[data-tab=gen]'); await p.click('#proSheetBuy'); await p.waitForTimeout(200);
+  ok('pending: says it is waiting for Apple', /Waiting for Apple/.test(await p.textContent('#toast')) && !(await p.evaluate(() => PocketRTA.isPro())));
+  await p.waitForTimeout(3600);
+  ok('pending: Pro unlocks by itself once Apple approves', await p.evaluate(() => PocketRTA.isPro()) && /Pro unlocked/.test(await p.textContent('#toast')));
+  // the sheet reports "cancelled" but the purchase completed in the background: unlocked on return to the app
+  p = await open(STUB(`return { pro: false, status: 'cancelled' };`, 'return false;'));
+  await p.evaluate(() => localStorage.setItem('stubPro', '1'));
+  await p.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await p.waitForTimeout(200);
+  ok('return to the app: a completed purchase unlocks Pro', await p.evaluate(() => PocketRTA.isPro()));
+  // a second tap while Apple's sheet is up does not start a second purchase
+  p = await open(`window.__buys = 0;` + STUB(`window.__buys++; await new Promise(r => setTimeout(r, 500)); localStorage.setItem('stubPro','1'); return true;`, 'return false;'));
+  await p.click('[data-tab=gen]'); await p.click('#proSheetBuy'); await p.waitForTimeout(50);
+  ok('while buying: button is busy and disabled', await p.evaluate(() => document.getElementById('proSheetBuy').disabled) && /Contacting/.test(await p.textContent('#proSheetBuy')));
+  await p.evaluate(() => document.getElementById('proSheetBuy').click()); await p.waitForTimeout(700);
+  ok('while buying: one purchase only, then unlocked and button reset', await p.evaluate(() => window.__buys) === 1 && await p.evaluate(() => PocketRTA.isPro()) && (await p.textContent('#proSheetBuy')) === 'Unlock Pro');
+  ok('purchase outcomes: no page errors', p.errs.length === 0, p.errs.join('|'));
 
   // 6. a saved Pro-only setting does not survive while locked; URL cannot grant Pro
   p = await open(STUB(`return false;`, 'return false;'), base, `localStorage.setItem('pocketrta.v1', JSON.stringify({res:0,pro:true}));`);

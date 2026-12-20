@@ -73,11 +73,14 @@ const reset = p => p.evaluate(() => PocketRTA.resetAll());
   // (time-domain weighting in an AudioWorklet) would remove this dependence.
   await withMic(concat(sine(1000, -60, 2), sine(1000, -30, 0.1), sine(1000, -60, 2)), false, async p => {
     await p.evaluate(() => { window.__dts = []; let l = performance.now(); (function f(t) { window.__dts.push(t - l); l = t; requestAnimationFrame(f); })(l); });
-    await sleep(p, 1200); await reset(p); await sleep(p, 6000);
-    const med = await p.evaluate(() => { const d = window.__dts.slice(10).sort((a, b) => a - b); return d[d.length >> 1]; });
+    await sleep(p, 1200); await reset(p); await p.evaluate(() => { window.__dts.length = 0; }); await sleep(p, 6000);
+    // Judge by the longest gap while the burst was measured, not the median: one stall of a frame or two during the
+    // 100 ms burst is enough to lose part of it, even when frames are usually on time (build 34 and 35 on the Mac runner:
+    // median 33 ms, reading 2 dB low).
+    const { med, max } = await p.evaluate(() => { const d = window.__dts.slice().sort((a, b) => a - b); return { med: d[d.length >> 1], max: d[d.length - 1] }; });
     const win = await p.evaluate(() => 1000 * PocketRTA.A.anSpl.fftSize / PocketRTA.A.ctx.sampleRate);
-    const starved = med > win;
-    console.log(`      (median frame ${med.toFixed(0)} ms vs ${win.toFixed(0)} ms analysis window${starved ? ': host is starving frames, wider limit' : ''})`);
+    const starved = max > win;
+    console.log(`      (frames: median ${med.toFixed(0)} ms, longest ${max.toFixed(0)} ms, vs ${win.toFixed(0)} ms analysis window${starved ? ': host stalled frames, wider limit' : ''})`);
     chk('LAFmax of 100 ms burst', await maxDb(p, 'Afast'), 87.41, starved ? 1.5 : 0.8);
   });
 

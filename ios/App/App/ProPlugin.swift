@@ -39,7 +39,24 @@ public class ProPlugin: CAPPlugin, CAPBridgedPlugin {
                 return true
             }
         }
+        // currentEntitlements can lag a purchase that StoreKit already finished, and TestFlight
+        // sometimes reports userCancelled for a purchase that actually went through.
+        if let latest = await Transaction.latest(for: productID),
+           case .verified(let transaction) = latest,
+           transaction.revocationDate == nil {
+            return true
+        }
         return false
+    }
+
+    /// StoreKit presents the purchase sheet from the foreground window. Calling purchase() off the
+    /// main actor, or with no scene, is a common reason the sheet closes and StoreKit reports cancel.
+    @MainActor
+    private func purchase(_ product: Product) async throws -> Product.PurchaseResult {
+        if #available(iOS 17.0, *), let scene = bridge?.viewController?.view.window?.windowScene {
+            return try await product.purchase(confirmIn: scene)
+        }
+        return try await product.purchase()
     }
 
     @objc func getProduct(_ call: CAPPluginCall) {
@@ -64,40 +81,60 @@ public class ProPlugin: CAPPlugin, CAPBridgedPlugin {
     /// "unverified" or "unavailable". The web app shows a message for each, and keeps checking isPro for a while after,
     /// so a purchase Apple finishes late still unlocks Pro.
     @objc func buy(_ call: CAPPluginCall) {
-        Task {
+        Task { @MainActor in
             do {
+                if await owned() {
+                    call.resolve(["pro": true, "status": "purchased"])
+                    return
+                }
                 guard let product = try await Product.products(for: [productID]).first else {
                     call.resolve(["pro": false, "status": "unavailable"])
                     return
                 }
-                switch try await product.purchase() {
+                switch try await purchase(product) {
                 case .success(let verification):
                     if case .verified(let transaction) = verification {
                         await transaction.finish()
+                        call.resolve(["pro": true, "status": "purchased"])
+                    } else if await owned() {
                         call.resolve(["pro": true, "status": "purchased"])
                     } else {
                         call.resolve(["pro": false, "status": "unverified"])
                     }
                 case .pending:
-                    call.resolve(["pro": false, "status": "pending"])
+                    let ownedNow = await owned()
+                    call.resolve(["pro": ownedNow, "status": ownedNow ? "purchased" : "pending"])
                 case .userCancelled:
-                    call.resolve(["pro": false, "status": "cancelled"])
+                    // iOS 27 TestFlight can accept the Apple Account password and then drop the
+                    // sandbox sign-in, which StoreKit reports as a cancel. Recheck before saying so.
+                    if await owned() {
+                        call.resolve(["pro": true, "status": "purchased"])
+                    } else {
+                        call.resolve(["pro": false, "status": "cancelled"])
+                    }
                 @unknown default:
-                    call.resolve(["pro": await owned(), "status": "unverified"])
+                    let ownedNow = await owned()
+                    call.resolve(["pro": ownedNow, "status": ownedNow ? "purchased" : "unverified"])
                 }
             } catch {
-                call.reject("The purchase did not complete.")
+                if await owned() {
+                    call.resolve(["pro": true, "status": "purchased"])
+                } else {
+                    call.reject(error.localizedDescription)
+                }
             }
         }
     }
 
     @objc func restore(_ call: CAPPluginCall) {
-        Task {
+        Task { @MainActor in
             do {
                 try await AppStore.sync()
                 call.resolve(["pro": await owned()])
             } catch {
-                call.reject("Could not reach the App Store.")
+                // A failed sync can still leave a finished purchase in the local StoreKit cache.
+                if await owned() { call.resolve(["pro": true]) }
+                else { call.reject("Could not reach the App Store.") }
             }
         }
     }

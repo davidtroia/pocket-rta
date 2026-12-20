@@ -860,7 +860,7 @@
       if (status === 'pending') toast('Waiting for Apple to approve the purchase. Pro unlocks by itself as soon as it goes through.');
       else if (status === 'unavailable') toast('Pro can\'t be bought from the App Store right now. Please try again later.');
       else if (status === 'unverified') toast('Apple could not confirm the purchase yet. Give it a minute, or tap Restore purchase.');
-      else toast('Purchase cancelled. You were not charged.');
+      else toast('Pro did not unlock. You were not charged. On TestFlight, sign in with a Sandbox account, then tap Restore purchase.');
       watchPro();
     } catch (e) {
       toast('The purchase did not go through. Try again, or tap Restore purchase if you were charged.');

@@ -94,7 +94,7 @@ const BUY_OK = `localStorage.setItem('stubPro','1'); return true;`;
   // 5b. every purchase outcome is reported, and a purchase Apple finishes late still unlocks Pro (build 32: "nothing happened")
   p = await open(STUB(`return { pro: false, status: 'cancelled' };`, 'return false;'));
   await p.click('[data-tab=gen]'); await p.click('#proSheetBuy'); await p.waitForTimeout(200);
-  ok('cancelled: says cancelled, not charged', /cancelled\. You were not charged/.test(await p.textContent('#toast')) && !(await p.evaluate(() => PocketRTA.isPro())));
+  ok('cancelled: says Pro did not unlock and was not charged', /Pro did not unlock\. You were not charged/.test(await p.textContent('#toast')) && !(await p.evaluate(() => PocketRTA.isPro())));
   p = await open(STUB(`return { pro: false, status: 'unavailable' };`, 'return false;'));
   await p.click('[data-tab=gen]'); await p.click('#proSheetBuy'); await p.waitForTimeout(200);
   ok('unavailable: says Pro cannot be bought right now', /can't be bought/.test(await p.textContent('#toast')));

@@ -95,6 +95,7 @@ const BUY_OK = `localStorage.setItem('stubPro','1'); return true;`;
   p = await open(STUB(`return { pro: false, status: 'cancelled' };`, 'return false;'));
   await p.click('[data-tab=gen]'); await p.click('#proSheetBuy'); await p.waitForTimeout(200);
   ok('cancelled: says Pro did not unlock and was not charged', /Pro did not unlock\. You were not charged/.test(await p.textContent('#toast')) && !(await p.evaluate(() => PocketRTA.isPro())));
+  ok('cancelled: message is for customers (no TestFlight or Sandbox wording)', !/TestFlight|Sandbox/i.test(await p.textContent('#toast')));
   p = await open(STUB(`return { pro: false, status: 'unavailable' };`, 'return false;'));
   await p.click('[data-tab=gen]'); await p.click('#proSheetBuy'); await p.waitForTimeout(200);
   ok('unavailable: says Pro cannot be bought right now', /can't be bought/.test(await p.textContent('#toast')));

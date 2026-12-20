@@ -19,7 +19,12 @@ const STUB = owned => `window.PocketRTANative = { price: '$1.99', isPro: async (
 (async () => {
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   const url = `http://127.0.0.1:${server.address().port}/index.html`;
-  const b = await chromium.launch({ args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] });
+  // The mic plays steady room-level noise, like a real mic, which is never pure digital silence. Chrome's built-in fake
+  // mic is a short beep with exact zeros in between: on a slow host (the Mac build runner, build 35) a stall could miss
+  // the beeps for 1.5 s, the app's silence check then rightly reopened the mic, and "a working mic is left alone" failed.
+  const os = require('os'), { writeWav, whiteNoise } = require('./wav');
+  const wav = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'prta-')), 'room.wav'); writeWav(wav, whiteNoise(-40, 10));
+  const b = await chromium.launch({ args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', `--use-file-for-fake-audio-capture=${wav}`] });
   const ctx = async () => b.newContext({ viewport: { width: 390, height: 844 }, permissions: ['microphone'] });
   // Opens the app with saved settings (null: a fresh install) and an optional init script.
   const open = async (saved, init, q = '') => {

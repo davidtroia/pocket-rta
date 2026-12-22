@@ -4,3 +4,5 @@ ios/App/Pods/
 ios/App/build/
 ios/DerivedData/
 *.xcuserstate
+# Local secrets written by `elevenlabs onboard`
+/.env

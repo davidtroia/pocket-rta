@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 import Capacitor
 import StoreKit
 
@@ -53,6 +54,9 @@ public class ProPlugin: CAPPlugin, CAPBridgedPlugin {
     /// main actor, or with no scene, is a common reason the sheet closes and StoreKit reports cancel.
     @MainActor
     private func purchase(_ product: Product) async throws -> Product.PurchaseResult {
+        if #available(iOS 18.2, *), let vc = bridge?.viewController {
+            return try await product.purchase(confirmIn: vc)
+        }
         if #available(iOS 17.0, *), let scene = bridge?.viewController?.view.window?.windowScene {
             return try await product.purchase(confirmIn: scene)
         }

@@ -208,6 +208,7 @@ body.framed .tabbar,body.status .tabbar{height:82px;padding-bottom:18px}
 .sheet-list{margin:0;padding-left:18px;color:var(--dim);font-size:14px;line-height:1.55}
 .sheet-price{margin:2px 0 4px;color:var(--dim);font-size:13px}
 .sheet-price b{color:var(--text);font-weight:600}
+.sheet-note{margin:0;padding:10px 12px;border-radius:12px;background:rgba(255,255,255,.06);color:var(--text);font-size:14px;line-height:1.4}
 .sheet-close{align-self:center;padding:8px 14px;background:none;border:0;color:var(--mute);font-size:13px}
 .sheet-card .btn{flex:none;height:46px;font-size:15px}
 

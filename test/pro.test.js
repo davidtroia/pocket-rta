@@ -81,6 +81,9 @@ const BUY_OK = `localStorage.setItem('stubPro','1'); return true;`;
   p = await open(STUB(`return false;`, `return false;`));
   await p.click('[data-tab=settings]'); await p.click('#proRestoreBtn'); await p.waitForTimeout(200);
   ok('restore with no purchase: stays locked, says so', !(await p.evaluate(() => PocketRTA.isPro())) && /No previous purchase/.test(await p.textContent('#toast')));
+  p = await open(STUB(`return false;`, `return false;`));
+  await p.click('[data-tab=gen]'); await p.click('#proSheetRestore'); await p.waitForTimeout(200);
+  ok('restore from the purchase screen: says no purchase was found', await sheet(p) && /No previous purchase/.test(await p.textContent('#proSheetNote')));
 
   // 5. cancelled purchase and store error leave the app locked and working
   p = await open(STUB(`return false;`, 'return false;'));
@@ -95,6 +98,12 @@ const BUY_OK = `localStorage.setItem('stubPro','1'); return true;`;
   p = await open(STUB(`return { pro: false, status: 'cancelled' };`, 'return false;'));
   await p.click('[data-tab=gen]'); await p.click('#proSheetBuy'); await p.waitForTimeout(200);
   ok('cancelled: says Pro did not unlock and was not charged', /Pro did not unlock\. You were not charged/.test(await p.textContent('#toast')) && !(await p.evaluate(() => PocketRTA.isPro())));
+  ok('cancelled: the purchase screen itself shows the message', await sheet(p) && !(await p.evaluate(() => document.getElementById('proSheetNote').hidden)) && /Pro did not unlock\. You were not charged/.test(await p.textContent('#proSheetNote')));
+  ok('cancelled: the purchase screen message is on top of the sheet', await p.evaluate(() => {
+    const n = document.getElementById('proSheetNote'), r = n.getBoundingClientRect();
+    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return hit === n || n.contains(hit);
+  }));
   ok('cancelled: message is for customers (no TestFlight or Sandbox wording)', !/TestFlight|Sandbox/i.test(await p.textContent('#toast')));
   p = await open(STUB(`return { pro: false, status: 'unavailable' };`, 'return false;'));
   await p.click('[data-tab=gen]'); await p.click('#proSheetBuy'); await p.waitForTimeout(200);

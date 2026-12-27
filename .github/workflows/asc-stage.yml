@@ -260,6 +260,15 @@ jobs:
           print("IAP VERSIONS", code, json.dumps(body)[:1500])
           code, body = call("GET", f"/v1/apps/{APP}?include=appInfos")
           print("APP INCLUDE", code, "keys", list((body.get("data") or {}).get("relationships") or {}))
+
+          for path in (
+              f"/v1/appPriceSchedules/{APP}/baseTerritory",
+              f"/v1/appPriceSchedules/{APP}/relationships/manualPrices",
+              f"/v1/appPriceSchedules/{APP}/relationships/automaticPrices",
+              f"/v1/apps/{APP}/appPricePoints?filter[territory]=USA&limit=3",
+          ):
+              code, body = call("GET", path)
+              print("PRICE DETAIL", code, path, json.dumps(body)[:600])
           print("\n===== extra probes =====")
           for path in (
               f"/v1/apps/{APP}/appPriceSchedule?include=manualPrices,automaticPrices,baseTerritory",

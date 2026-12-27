@@ -3,6 +3,8 @@ name: ASC stage
 # Inspects Pocket RTA's App Store Connect listing, and in "stage" mode fills missing listing fields and attaches
 # Build 39. Never submits for review and never writes App Review contact name or phone.
 on:
+  push:
+    branches: [asc/stage-listing]
   workflow_dispatch:
     inputs:
       mode:
@@ -49,7 +51,7 @@ jobs:
 
       - name: Inspect or stage the listing
         env:
-          MODE: ${{ inputs.mode }}
+          MODE: ${{ inputs.mode || 'inspect' }}
         run: |
           python3 - <<'PY'          
           import base64, hashlib, json, os, subprocess, sys, time, urllib.request, urllib.error

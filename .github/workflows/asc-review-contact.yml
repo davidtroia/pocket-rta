@@ -4,6 +4,9 @@ name: ASC review contact
 # Touches nothing else: no screenshots, no build attachment, no review submission.
 
 on:
+  push:
+    branches: [asc/stage-listing]
+    paths: ['.github/workflows/asc-review-contact.yml']
   workflow_dispatch:
 
 permissions:

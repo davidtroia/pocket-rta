@@ -251,6 +251,51 @@ jobs:
           code, body = call("GET", f"/v1/apps/{APP}/appAvailabilityV2")
           print("APP AVAILABILITY:", json.dumps((body.get("data") or {}).get("attributes")) if code == 200 else f"API {code} {errs(body)}")
           
+
+          # extra read-only probes: app price, availability, privacy, IAP review linkage
+          print("\n===== extra probes =====")
+          for path in (
+              f"/v1/apps/{APP}/appPriceSchedule?include=manualPrices,automaticPrices,baseTerritory",
+              f"/v1/appPriceSchedules/{APP}/manualPrices?include=appPricePoint,territory&limit=5",
+              f"/v1/appPriceSchedules/{APP}/automaticPrices?include=appPricePoint,territory&limit=5",
+              f"/v1/apps/{APP}/appAvailabilityV2?include=territoryAvailabilities&limit[territoryAvailabilities]=1",
+              f"/v2/appAvailabilities/{APP}",
+              f"/v1/apps/{APP}/availableTerritories?limit=1",
+          ):
+              code, body = call("GET", path)
+              snippet = json.dumps(body)[:700]
+              print(f"PROBE {code} {path} :: {snippet}")
+
+          # privacy: data usages are not always exposed; try known paths and print status only
+          for path in (
+              f"/v1/apps/{APP}/dataUsages",
+              f"/v1/apps/{APP}/appDataUsages",
+          ):
+              code, body = call("GET", path)
+              print(f"PRIVACY PROBE {code} {path} :: {json.dumps(body)[:400]}")
+
+          code, body = call("GET", f"/v2/inAppPurchases/{IID}")
+          rels = ((body.get("data") or {}).get("relationships") or {})
+          print("IAP RELATIONSHIPS:", ", ".join(sorted(rels)))
+          for name, rel in rels.items():
+              link = ((rel.get("links") or {}).get("related"))
+              if link:
+                  c2, b2 = call("GET", link)
+                  data = b2.get("data")
+                  if isinstance(data, list):
+                      print(f"  IAP rel {name}: {c2} count {len(data)}")
+                  elif isinstance(data, dict):
+                      print(f"  IAP rel {name}: {c2} {data.get('type')} {data.get('id')} {json.dumps(data.get('attributes'))[:240]}")
+                  else:
+                      print(f"  IAP rel {name}: {c2} {json.dumps(b2)[:200]}")
+
+          code, body = call("GET", "/v1/appCategories?filter[platforms]=IOS&limit=200")
+          if code == 200:
+              ids = [x["id"] for x in body.get("data", [])]
+              print("IOS CATEGORIES:", ", ".join(ids))
+          else:
+              print("IOS CATEGORIES API", code, errs(body))
+
           if not APPLY:
               print("===== inspect done, nothing written =====")
               sys.exit(0)

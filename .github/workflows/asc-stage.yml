@@ -300,8 +300,8 @@ jobs:
           # age rating: set every questionnaire field to NONE / false when unset
           if AGE_ID:
               a = age["attributes"]
-              enums = {"datingAndRelationships", "alcoholTobaccoOrDrugUseOrReferences", "contests", "gamblingSimulated", "gunsOrOtherWeapons", "horrorOrFearThemes", "matureOrSuggestiveThemes", "medicalOrTreatmentInformation", "profanityOrCrudeHumor", "sexualContentGraphicAndNudity", "sexualContentOrNudity", "violenceCartoonOrFantasy", "violenceRealistic", "violenceRealisticProlongedGraphicOrSadistic"}
-              bools = {"advertising", "gambling", "healthOrWellnessTopics", "lootBox", "messagingAndChat", "parentalControls", "ageAssurance", "unrestrictedWebAccess", "userGeneratedContent", "socialMedia", "socialMediaAgeRestricted", "sharedLocation"}
+              enums = {"alcoholTobaccoOrDrugUseOrReferences", "contests", "gamblingSimulated", "gunsOrOtherWeapons", "horrorOrFearThemes", "matureOrSuggestiveThemes", "medicalOrTreatmentInformation", "profanityOrCrudeHumor", "sexualContentGraphicAndNudity", "sexualContentOrNudity", "violenceCartoonOrFantasy", "violenceRealistic", "violenceRealisticProlongedGraphicOrSadistic"}
+              bools = {"advertising", "gambling", "healthOrWellnessTopics", "lootBox", "messagingAndChat", "parentalControls", "ageAssurance", "unrestrictedWebAccess", "userGeneratedContent", "socialMedia", "socialMediaAgeRestricted", "sharedLocation", "datingAndRelationships"}
               want = {}
               for k, v in a.items():
                   if v is None and k in enums: want[k] = "NONE"
@@ -391,6 +391,12 @@ jobs:
                           pass
                   write("PATCH", f"/v1/appScreenshots/{shid}", {"data": {"type": "appScreenshots", "id": shid, "attributes": {"uploaded": True, "sourceFileChecksum": hashlib.md5(data).hexdigest()}}}, f"commit {dt} {os.path.basename(path)}")
           
+                    if True:
+              code, body = call("GET", f"/v1/appStoreVersions/{VID}/appStoreReviewDetail")
+              cur = body.get("data") if code == 200 else None
+              if cur and cur["attributes"].get("demoAccountRequired"):
+                  write("PATCH", f"/v1/appStoreReviewDetails/{cur['id']}", {"data": {"type": "appStoreReviewDetails", "id": cur["id"], "attributes": {"demoAccountRequired": False}}}, "demoAccountRequired = false (no login)")
+
           print("\n===== changes =====")
           for w, ok in CHANGES: print(("OK   " if ok else "FAIL ") + w)
           

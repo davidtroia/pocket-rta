@@ -100,6 +100,8 @@ jobs:
               code, resp = call(method, path, body)
               ok = code in (200, 201, 204)
               print(f"  {'WROTE' if ok else '::error::FAILED'} {what}" + ("" if ok else f" (API {code}) {errs(resp)}"))
+              if not ok:
+                  print("  ERROR BODY", json.dumps(resp)[:2500])
               CHANGES.append((what, ok))
               return ok, resp
           
@@ -496,6 +498,14 @@ jobs:
                   write("POST", "/v1/reviewSubmissionItems", {"data": {"type": "reviewSubmissionItems", "relationships": {"reviewSubmission": {"data": {"type": "reviewSubmissions", "id": sid}}, "inAppPurchaseVersion": {"data": {"type": "inAppPurchaseVersions", "id": IAP_VERSION}}}}}, "add Pro IAP to draft submission (not submitted)")
               else:
                   print("  Pro IAP already in draft")
+              code, body = call("GET", f"/v1/reviewSubmissions/{sid}/items?limit=50")
+              print("DRAFT ITEMS AFTER:", code, json.dumps([{"id": it["id"], "attrs": it.get("attributes")} for it in body.get("data", [])])[:1200])
+              for it in body.get("data", []) if code == 200 else []:
+                  for key in ("appStoreVersion", "inAppPurchaseVersion"):
+                      link = (((it.get("relationships") or {}).get(key) or {}).get("links") or {}).get("related")
+                      if link:
+                          c2, b2 = call("GET", link)
+                          print(f"  after item {it['id']} {key}: {c2} {((b2.get('data') or {}) or {}).get('id')}")
               code, body = call("GET", f"/v1/reviewSubmissions/{sid}")
               print("DRAFT AFTER:", code, json.dumps((body.get("data") or {}).get("attributes")))
           else:

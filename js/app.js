@@ -832,6 +832,9 @@
   function proUnlocked() { const after = proAfter; setPro(true); closePro(); toast('Pro unlocked. Thank you!'); if (after) after(); }
   // The purchase sheet covers the toast, so a failed buy or restore also writes the result on the sheet.
   function proSay(msg) { if (!$('#proSheet').hidden) proNote(msg); toast(msg); }
+  // Diagnostic builds: the friendly message stays, and Apple's raw StoreKit result follows it on the purchase screen.
+  function withDiag(msg, diag) { return diag ? msg + '\n[diag: ' + diag + ']' : msg; }
+  function errDiag(e) { return (e && (e.message || e.errorMessage)) || (typeof e === 'string' ? e : ''); }
   // Buying: Apple can finish a purchase after the sheet closes (a slow confirmation, Ask to Buy, a password prompt), so after
   // every attempt the app keeps asking the store for a minute, and asks again each time it comes back to the foreground.
   // Every outcome gets a message: nothing happens silently.
@@ -860,20 +863,25 @@
       const r = await NATIVE.buyPro();
       const status = r === true ? 'purchased' : r && typeof r === 'object' ? (r.pro ? 'purchased' : r.status || 'cancelled') : 'cancelled';
       if (status === 'purchased') { proUnlocked(); return; }
-      if (status === 'pending') proSay('Waiting for Apple to approve the purchase. Pro unlocks by itself as soon as it goes through.');
-      else if (status === 'unavailable') proSay('Pro can\'t be bought from the App Store right now. Please try again later.');
-      else if (status === 'unverified') proSay('Apple could not confirm the purchase yet. Give it a minute, or tap Restore purchase.');
-      else proSay('Pro did not unlock. You were not charged. If you already bought Pro, tap Restore purchase.');
+      const diag = r && typeof r === 'object' ? r.diag : '';
+      if (status === 'pending') proSay(withDiag('Waiting for Apple to approve the purchase. Pro unlocks by itself as soon as it goes through.', diag));
+      else if (status === 'unavailable') proSay(withDiag('Pro can\'t be bought from the App Store right now. Please try again later.', diag));
+      else if (status === 'unverified') proSay(withDiag('Apple could not confirm the purchase yet. Give it a minute, or tap Restore purchase.', diag));
+      else proSay(withDiag('Pro did not unlock. You were not charged. If you already bought Pro, tap Restore purchase.', diag));
       watchPro();
     } catch (e) {
-      proSay('The purchase did not go through. Try again, or tap Restore purchase if you were charged.');
+      proSay(withDiag('The purchase did not go through. Try again, or tap Restore purchase if you were charged.', errDiag(e)));
       watchPro();
     } finally { buyBusy(false); }
   }
   async function restorePro() {
     if (!NATIVE || !NATIVE.restorePro) { toast('Purchases are available in the iOS app.'); return; }
     proNote('');
-    try { if (await NATIVE.restorePro()) proUnlocked(); else proSay('No previous purchase was found for this Apple ID.'); } catch (e) { proSay('Could not reach the App Store. Try again.'); }
+    try {
+      const r = await NATIVE.restorePro();
+      const owned = r === true || !!(r && typeof r === 'object' && r.pro);
+      if (owned) proUnlocked(); else proSay(withDiag('No previous purchase was found for this Apple ID.', r && typeof r === 'object' ? r.diag : ''));
+    } catch (e) { proSay(withDiag('Could not reach the App Store. Try again.', errDiag(e))); }
   }
 
   let toastT = 0;

@@ -50,6 +50,38 @@ public class ProPlugin: CAPPlugin, CAPBridgedPlugin {
         return false
     }
 
+    // Diagnostic build: every outcome that leaves Pro locked carries a short "diag" string with the exact
+    // StoreKit result or error (domain, code, description), the storefront and the App Store environment,
+    // so a screenshot of the Unlock Pro screen shows what Apple returned.
+    private func describe(_ error: Error) -> String {
+        let ns = error as NSError
+        var text = "\(ns.domain) code=\(ns.code): \(ns.localizedDescription)"
+        if let underlying = ns.userInfo[NSUnderlyingErrorKey] as? NSError {
+            text += " (underlying \(underlying.domain) code=\(underlying.code): \(underlying.localizedDescription))"
+        }
+        return text
+    }
+
+    private func context() async -> String {
+        let storefront = await Storefront.current?.countryCode ?? "nil"
+        var env = "unavailable"
+        if #available(iOS 16.0, *) {
+            do {
+                switch try await AppTransaction.shared {
+                case .verified(let app): env = app.environment.rawValue
+                case .unverified(let app, let error): env = "unverified(\(app.environment.rawValue): \(describe(error)))"
+                }
+            } catch {
+                env = "error(\(describe(error)))"
+            }
+        }
+        return "storefront=\(storefront) env=\(env) iOS=\(UIDevice.current.systemVersion)"
+    }
+
+    private func diag(_ outcome: String) async -> String {
+        "\(outcome); \(await context())"
+    }
+
     /// StoreKit presents the purchase sheet from the foreground window. Calling purchase() off the
     /// main actor, or with no scene, is a common reason the sheet closes and StoreKit reports cancel.
     @MainActor
@@ -81,7 +113,7 @@ public class ProPlugin: CAPPlugin, CAPBridgedPlugin {
         Task { call.resolve(["pro": await owned()]) }
     }
 
-    /// Resolves { pro, status }. status: "purchased", "pending" (Ask to Buy or Apple still confirming), "cancelled",
+    /// Resolves { pro, status, diag? }. status: "purchased", "pending" (Ask to Buy or Apple still confirming), "cancelled",
     /// "unverified" or "unavailable". The web app shows a message for each, and keeps checking isPro for a while after,
     /// so a purchase Apple finishes late still unlocks Pro.
     @objc func buy(_ call: CAPPluginCall) {
@@ -92,7 +124,7 @@ public class ProPlugin: CAPPlugin, CAPBridgedPlugin {
                     return
                 }
                 guard let product = try await Product.products(for: [productID]).first else {
-                    call.resolve(["pro": false, "status": "unavailable"])
+                    call.resolve(["pro": false, "status": "unavailable", "diag": await diag("Product.products(for: [\(productID)]) returned no product")])
                     return
                 }
                 switch try await purchase(product) {
@@ -103,28 +135,32 @@ public class ProPlugin: CAPPlugin, CAPBridgedPlugin {
                     } else if await owned() {
                         call.resolve(["pro": true, "status": "purchased"])
                     } else {
-                        call.resolve(["pro": false, "status": "unverified"])
+                        var why = "unverified"
+                        if case .unverified(_, let error) = verification { why = "unverified(\(describe(error)))" }
+                        call.resolve(["pro": false, "status": "unverified", "diag": await diag("success, transaction \(why)")])
                     }
                 case .pending:
                     let ownedNow = await owned()
-                    call.resolve(["pro": ownedNow, "status": ownedNow ? "purchased" : "pending"])
+                    if ownedNow { call.resolve(["pro": true, "status": "purchased"]) }
+                    else { call.resolve(["pro": false, "status": "pending", "diag": await diag("pending")]) }
                 case .userCancelled:
                     // iOS 27 TestFlight can accept the Apple Account password and then drop the
                     // sandbox sign-in, which StoreKit reports as a cancel. Recheck before saying so.
                     if await owned() {
                         call.resolve(["pro": true, "status": "purchased"])
                     } else {
-                        call.resolve(["pro": false, "status": "cancelled"])
+                        call.resolve(["pro": false, "status": "cancelled", "diag": await diag("userCancelled")])
                     }
                 @unknown default:
                     let ownedNow = await owned()
-                    call.resolve(["pro": ownedNow, "status": ownedNow ? "purchased" : "unverified"])
+                    if ownedNow { call.resolve(["pro": true, "status": "purchased"]) }
+                    else { call.resolve(["pro": false, "status": "unverified", "diag": await diag("unknown purchase result")]) }
                 }
             } catch {
                 if await owned() {
                     call.resolve(["pro": true, "status": "purchased"])
                 } else {
-                    call.reject(error.localizedDescription)
+                    call.reject(await diag("buy threw \(describe(error))"))
                 }
             }
         }
@@ -134,11 +170,13 @@ public class ProPlugin: CAPPlugin, CAPBridgedPlugin {
         Task { @MainActor in
             do {
                 try await AppStore.sync()
-                call.resolve(["pro": await owned()])
+                let ownedNow = await owned()
+                if ownedNow { call.resolve(["pro": true]) }
+                else { call.resolve(["pro": false, "diag": await diag("AppStore.sync() ok, no Pro transaction for \(productID)")]) }
             } catch {
                 // A failed sync can still leave a finished purchase in the local StoreKit cache.
                 if await owned() { call.resolve(["pro": true]) }
-                else { call.reject("Could not reach the App Store.") }
+                else { call.reject(await diag("AppStore.sync() threw \(describe(error))")) }
             }
         }
     }

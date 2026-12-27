@@ -17,8 +17,9 @@
     price: undefined,                                    // the store's localized price, filled in once loaded
     isPro: async () => !!((await call('isPro')) || {}).pro,
     // { pro, status }: status is purchased, pending (waiting for Apple), cancelled, unverified or unavailable
-  buyPro: async () => { const r = (await call('buy')) || {}; return { pro: !!r.pro, status: r.status || (r.pro ? 'purchased' : 'cancelled') }; },
-    restorePro: async () => !!((await call('restore')) || {}).pro,
+  buyPro: async () => { const r = (await call('buy')) || {}; return { pro: !!r.pro, status: r.status || (r.pro ? 'purchased' : 'cancelled'), diag: r.diag || '' }; },
+    // { pro, diag }: diag is Apple's raw StoreKit detail, shown on the Unlock Pro screen by diagnostic builds
+    restorePro: async () => { const r = (await call('restore')) || {}; return { pro: !!r.pro, diag: r.diag || '' }; },
   };
   call('getProduct').then(r => { if (r && r.price) N.price = r.price; }).catch(() => {});
   window.PocketRTANative = N;

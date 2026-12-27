@@ -1,0 +1,394 @@
+name: ASC stage
+
+# Inspects Pocket RTA's App Store Connect listing, and in "stage" mode fills missing listing fields and attaches
+# Build 39. Never submits for review and never writes App Review contact name or phone.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'inspect (read only) or stage (write listing fields, attach Build 39)'
+        type: choice
+        options: [inspect, stage]
+        default: inspect
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the App Store Connect API key
+        run: |
+          mkdir -p "$RUNNER_TEMP/keys"
+          python3 - "$RUNNER_TEMP/keys/AuthKey_${ASC_KEY_ID}.p8" <<'PY'
+          import base64, os, re, sys, textwrap
+          raw = os.environ["ASC_KEY_P8"].strip().strip('"').replace("\\n", "\n")
+          if "BEGIN" not in raw:
+              try:
+                  dec = base64.b64decode(re.sub(r"\s", "", raw), validate=True).decode()
+                  if "BEGIN" in dec:
+                      raw = dec
+              except Exception:
+                  pass
+          body = re.sub(r"-----(BEGIN|END)[A-Z ]*-----", "", raw)
+          body = re.sub(r"[^A-Za-z0-9+/=]", "", body)
+          if not body:
+              sys.exit("::error::ASC_KEY_P8 is empty after cleanup")
+          pem = "-----BEGIN PRIVATE KEY-----\n" + "\n".join(textwrap.wrap(body, 64)) + "\n-----END PRIVATE KEY-----\n"
+          open(sys.argv[1], "w").write(pem)
+          PY
+          openssl pkey -in "$RUNNER_TEMP/keys/AuthKey_${ASC_KEY_ID}.p8" -noout || { echo "::error::ASC_KEY_P8 is not a valid private key"; exit 1; }
+          echo "KEY_PATH=$RUNNER_TEMP/keys/AuthKey_${ASC_KEY_ID}.p8" >> "$GITHUB_ENV"
+
+      - name: Inspect or stage the listing
+        env:
+          MODE: ${{ inputs.mode }}
+        run: |
+          python3 - <<'PY'          
+          import base64, hashlib, json, os, subprocess, sys, time, urllib.request, urllib.error
+          
+          MODE = os.environ.get("MODE", "inspect")
+          APPLY = MODE == "stage"
+          BUNDLE = "com.balancedigitalllc.pocketrta"
+          IAP = BUNDLE + ".pro"
+          API = "https://api.appstoreconnect.apple.com"
+          
+          b64 = lambda b: base64.urlsafe_b64encode(b).rstrip(b"=")
+          def token():
+              hdr = b64(json.dumps({"alg": "ES256", "kid": os.environ["ASC_KEY_ID"], "typ": "JWT"}).encode())
+              now = int(time.time())
+              pay = b64(json.dumps({"iss": os.environ["ASC_ISSUER_ID"], "iat": now, "exp": now + 1100, "aud": "appstoreconnect-v1"}).encode())
+              der = subprocess.run(["openssl", "dgst", "-sha256", "-sign", os.environ["KEY_PATH"]], input=hdr + b"." + pay, capture_output=True, check=True).stdout
+              i = 2 + (1 if der[1] & 0x80 else 0)
+              def ri(d, i):
+                  n = d[i + 1]; v = d[i + 2:i + 2 + n]; return v.lstrip(b"\0").rjust(32, b"\0"), i + 2 + n
+              r, i = ri(der, i); s, i = ri(der, i)
+              return (hdr + b"." + pay + b"." + b64(r + s)).decode()
+          TOK = token()
+          
+          def call(method, path, body=None):
+              url = path if path.startswith("http") else API + path
+              req = urllib.request.Request(url, method=method, data=json.dumps(body).encode() if body is not None else None,
+                  headers={"Authorization": "Bearer " + TOK, "Content-Type": "application/json"})
+              try:
+                  with urllib.request.urlopen(req, timeout=60) as f:
+                      raw = f.read(); return f.status, (json.loads(raw) if raw else {})
+              except urllib.error.HTTPError as e:
+                  try: return e.code, json.load(e)
+                  except Exception: return e.code, {}
+          
+          def errs(body):
+              return "; ".join(f"{e.get('status')} {e.get('code')}: {e.get('detail') or e.get('title')}" for e in (body.get("errors") or []))[:600]
+          
+          def get(path, label=None):
+              code, body = call("GET", path)
+              if code != 200:
+                  print(f"  [read {label or path}] API {code} {errs(body)}")
+              return code, body
+          
+          CHANGES = []
+          def write(method, path, body, what):
+              code, resp = call(method, path, body)
+              ok = code in (200, 201, 204)
+              print(f"  {'WROTE' if ok else '::error::FAILED'} {what}" + ("" if ok else f" (API {code}) {errs(resp)}"))
+              CHANGES.append((what, ok))
+              return ok, resp
+          
+          def redact(attrs):
+              out = {}
+              for k, v in (attrs or {}).items():
+                  if any(t in k.lower() for t in ("phone", "firstname", "lastname", "demoname", "demopassword")):
+                      out[k] = "set" if v else "not set"
+                  else:
+                      out[k] = v
+              return out
+          
+          print(f"===== MODE: {MODE} =====")
+          code, body = get(f"/v1/apps?filter[bundleId]={BUNDLE}")
+          app = body["data"][0]
+          APP = app["id"]
+          print("APP:", APP, json.dumps(redact(app["attributes"])))
+          
+          # ---------- App info ----------
+          code, body = get(f"/v1/apps/{APP}/appInfos")
+          infos = body.get("data", [])
+          for inf in infos:
+              print(f"APP INFO {inf['id']}: {json.dumps(inf['attributes'])}")
+          info = next((x for x in infos if (x["attributes"].get("state") or x["attributes"].get("appStoreState")) == "PREPARE_FOR_SUBMISSION"), infos[0] if infos else None)
+          INFO = info["id"]
+          for rel in ("primaryCategory", "primarySubcategoryOne", "primarySubcategoryTwo", "secondaryCategory", "secondarySubcategoryOne", "secondarySubcategoryTwo"):
+              code, body = call("GET", f"/v1/appInfos/{INFO}/{rel}")
+              d = body.get("data") if code == 200 else None
+              print(f"  {rel}: {d['id'] if d else ('none' if code in (200, 404) else 'API ' + str(code))}")
+          code, body = get(f"/v1/appInfos/{INFO}/ageRatingDeclaration")
+          age = body.get("data") if code == 200 else None
+          print("AGE RATING DECLARATION:", json.dumps(age["attributes"]) if age else f"none (API {code})")
+          AGE_ID = age["id"] if age else None
+          code, body = get(f"/v1/appInfos/{INFO}/appInfoLocalizations")
+          infolocs = body.get("data", [])
+          for loc in infolocs:
+              print(f"APP INFO LOC {loc['id']}: {json.dumps(loc['attributes'], ensure_ascii=False)}")
+          
+          # ---------- Version ----------
+          code, body = get(f"/v1/apps/{APP}/appStoreVersions?filter[platform]=IOS&limit=10")
+          vers = body.get("data", [])
+          for v in vers:
+              print(f"VERSION {v['id']}: {json.dumps(v['attributes'])}")
+          ver = next(v for v in vers if v["attributes"].get("versionString") == "1.0")
+          VID = ver["id"]
+          code, body = call("GET", f"/v1/appStoreVersions/{VID}/build")
+          b = body.get("data") if code == 200 else None
+          print("ATTACHED BUILD:", (b or {}).get("id") or "none")
+          code, body = get(f"/v1/builds?filter[app]={APP}&sort=-uploadedDate&limit=5")
+          builds = body.get("data", [])
+          for bld in builds:
+              a = bld["attributes"]
+              print(f"  BUILD {bld['id']}: version {a.get('version')}, {a.get('processingState')}, expired {a.get('expired')}, encryption {a.get('usesNonExemptEncryption')}, uploaded {a.get('uploadedDate')}")
+          B39 = next((x["id"] for x in builds if x["attributes"].get("version") == "39"), None)
+          if B39:
+              code, body = call("GET", f"/v1/builds/{B39}?include=preReleaseVersion")
+              for inc in body.get("included", []):
+                  print("  BUILD 39 preReleaseVersion:", json.dumps(inc.get("attributes")))
+          
+          code, body = get(f"/v1/appStoreVersions/{VID}/appStoreVersionLocalizations")
+          locs = body.get("data", [])
+          for loc in locs:
+              print(f"VERSION LOC {loc['id']}: {json.dumps(loc['attributes'], ensure_ascii=False, indent=1)}")
+          loc = next((l for l in locs if l["attributes"].get("locale") == "en-US"), locs[0] if locs else None)
+          LOC = loc["id"]
+          
+          # screenshots
+          code, body = get(f"/v1/appStoreVersionLocalizations/{LOC}/appScreenshotSets")
+          sets = body.get("data", [])
+          print(f"SCREENSHOT SETS: {len(sets)}")
+          shot_counts = {}
+          for s in sets:
+              dt = s["attributes"].get("screenshotDisplayType")
+              code, sb = call("GET", f"/v1/appScreenshotSets/{s['id']}/appScreenshots")
+              shots = sb.get("data", []) if code == 200 else []
+              shot_counts[dt] = len(shots)
+              print(f"  SET {dt}: {len(shots)} screenshots")
+              for sh in shots:
+                  a = sh["attributes"]
+                  print(f"    {a.get('fileName')} {json.dumps(a.get('imageAsset'))[:160]} state {json.dumps((a.get('assetDeliveryState') or {}).get('state'))}")
+          
+          # review detail
+          code, body = call("GET", f"/v1/appStoreVersions/{VID}/appStoreReviewDetail")
+          rd = body.get("data") if code == 200 else None
+          print("REVIEW DETAIL:", json.dumps(redact(rd["attributes"]), ensure_ascii=False, indent=1) if rd else f"none (API {code})")
+          RD_ID = rd["id"] if rd else None
+          
+          # phased release
+          code, body = call("GET", f"/v1/appStoreVersions/{VID}/appStoreVersionPhasedRelease")
+          print("PHASED RELEASE:", json.dumps((body.get("data") or {}).get("attributes")) if code == 200 and body.get("data") else f"none (API {code})")
+          
+          # ---------- IAP ----------
+          code, body = get(f"/v1/apps/{APP}/inAppPurchasesV2?filter[productId]={IAP}")
+          iap = body["data"][0]
+          IID = iap["id"]
+          print("IAP:", IID, json.dumps(iap["attributes"]))
+          code, body = call("GET", f"/v2/inAppPurchases/{IID}/iapPriceSchedule")
+          PS = (body.get("data") or {}).get("id")
+          print("IAP PRICE SCHEDULE:", PS or f"none (API {code})")
+          if PS:
+              for kind in ("manualPrices", "automaticPrices"):
+                  code, body = call("GET", f"/v1/inAppPurchasePriceSchedules/{PS}/{kind}?include=inAppPurchasePricePoint,territory&limit=200")
+                  if code != 200:
+                      print(f"  {kind}: API {code} {errs(body)}"); continue
+                  pts = {x["id"]: x["attributes"] for x in body.get("included", []) if x["type"] == "inAppPurchasePricePoints"}
+                  terr = {}
+                  rows = body.get("data", [])
+                  usa = []
+                  for p in rows:
+                      rel = p.get("relationships", {})
+                      t = ((rel.get("territory") or {}).get("data") or {}).get("id")
+                      pp = ((rel.get("inAppPurchasePricePoint") or {}).get("data") or {}).get("id")
+                      if t == "USA":
+                          usa.append((p["attributes"], pts.get(pp)))
+                  print(f"  {kind}: {len(rows)} rows; USA: {json.dumps(usa)}")
+                  if not usa:
+                      # territory may not be in relationships when filtered; try filter
+                      code, body2 = call("GET", f"/v1/inAppPurchasePriceSchedules/{PS}/{kind}?filter[territory]=USA&include=inAppPurchasePricePoint")
+                      pts2 = [x["attributes"] for x in body2.get("included", [])]
+                      print(f"  {kind} filter USA: API {code}, prices {json.dumps([x['attributes'] for x in body2.get('data', [])])}, points {json.dumps(pts2)}")
+              code, body = call("GET", f"/v1/inAppPurchasePriceSchedules/{PS}/baseTerritory")
+              print("  base territory:", json.dumps((body.get("data") or {}).get("id")) if code == 200 else f"API {code}")
+          code, body = call("GET", f"/v2/inAppPurchases/{IID}/inAppPurchaseAvailability?include=availableTerritories&limit[availableTerritories]=1")
+          print("IAP AVAILABILITY:", json.dumps((body.get("data") or {}).get("attributes")), "territories:", (body.get("meta") or {}).get("paging", {}).get("total") if code == 200 else f"API {code}")
+          code, body = call("GET", f"/v2/inAppPurchases/{IID}/appStoreReviewScreenshot")
+          print("IAP REVIEW SCREENSHOT:", json.dumps(((body.get("data") or {}).get("attributes") or {}).get("assetDeliveryState")) if code == 200 else f"API {code}")
+          code, body = call("GET", f"/v2/inAppPurchases/{IID}/inAppPurchaseLocalizations")
+          for l in body.get("data", []) if code == 200 else []:
+              print("IAP LOC:", json.dumps(l["attributes"], ensure_ascii=False))
+          
+          # review submissions (read only; never created or submitted here)
+          code, body = call("GET", f"/v1/reviewSubmissions?filter[app]={APP}&include=items&limit=20")
+          if code == 200:
+              print(f"REVIEW SUBMISSIONS: {len(body.get('data', []))}")
+              for rs in body.get("data", []):
+                  print("  ", rs["id"], json.dumps(rs["attributes"]))
+              for inc in body.get("included", []):
+                  print("   item", inc["id"], json.dumps(inc.get("attributes")), json.dumps({k: (v.get("data") or {}) for k, v in (inc.get("relationships") or {}).items()})[:300])
+          else:
+              print(f"REVIEW SUBMISSIONS: API {code} {errs(body)}")
+          
+          # app price (free download?)
+          code, body = call("GET", f"/v1/apps/{APP}/appPriceSchedule")
+          print("APP PRICE SCHEDULE:", (body.get("data") or {}).get("id") if code == 200 else f"API {code} {errs(body)}")
+          APS = (body.get("data") or {}).get("id") if code == 200 else None
+          if APS:
+              code, body = call("GET", f"/v1/appPriceSchedules/{APS}/manualPrices?filter[territory]=USA&include=appPricePoint")
+              print("  USA manual prices:", json.dumps([x["attributes"] for x in body.get("data", [])]) if code == 200 else f"API {code}", json.dumps([x["attributes"] for x in body.get("included", [])]) if code == 200 else "")
+          code, body = call("GET", f"/v1/apps/{APP}/appAvailabilityV2")
+          print("APP AVAILABILITY:", json.dumps((body.get("data") or {}).get("attributes")) if code == 200 else f"API {code} {errs(body)}")
+          
+          if not APPLY:
+              print("===== inspect done, nothing written =====")
+              sys.exit(0)
+          
+          # ======================= STAGE =======================
+          print("\n===== STAGING (never submits) =====")
+          DESCRIPTION = """Pocket RTA is a real-time analyzer and SPL meter for live sound, installs, and studio work.
+          
+          FREE
+          - 1/1 and 1/3 octave RTA
+          - Z, A, and C weighting
+          - Fast, Slow, and Infinite averaging
+          - Freeze, Reset peaks, and Curve
+          - Smaart export
+          - SPL tab with Leq, Max, Min, and level history
+          - Settings tab with mic calibration
+          
+          PRO (one-time $1.99 purchase)
+          - 1/6 and 1/12 octave resolution
+          - GEQ view with ring-out tips
+          - Waterfall tab
+          - Generator tab: pink noise, white noise, sine, and log sweep
+          
+          Phone and tablet microphones are not Class 1 or Class 2 instruments. Calibrate with an acoustic calibrator when you need a trustworthy absolute level. Audio is analyzed on your device and is never recorded or sent anywhere."""
+          KEYWORDS = "rta,spl,spectrum,analyzer,octave,sound,audio,db,meter,acoustic,geq,waterfall,generator,pink noise"
+          COPYRIGHT = "© 2026 Balance Digital LLC"
+          MARKETING = "https://balancedigitalllc.com"
+          NOTES = """Pocket RTA is a real-time analyzer (RTA) and SPL meter. No login or account is needed.
+          
+          Microphone: on first launch iOS asks for microphone permission. Tap Allow. The app then starts listening on its own. If permission is denied, a panel offers Open Settings.
+          
+          Free features: the RTA tab (1/1 and 1/3 octave), Z/A/C weighting, Fast/Slow/Inf averaging, Freeze, Reset peaks, Curve, Smaart export, the SPL tab, and the Settings tab.
+          
+          Pro: a one-time $1.99 non-consumable in-app purchase (Pocket RTA Pro). It unlocks 1/6 and 1/12 octave resolution, the GEQ view, the Waterfall tab, and the Generator tab. To buy, open a locked Pro feature or Settings > Unlock Pro. Restore purchase is in Settings.
+          
+          The app can also run on a simulated signal from the permission panel or Settings if no sound is available."""
+          for bad in ("Balance Recording Studio", "CEO", "David Troia", "Carriere", "Bluewake"):
+              assert bad.lower() not in (DESCRIPTION + KEYWORDS + NOTES).lower(), bad
+          assert len(DESCRIPTION) <= 4000 and len(KEYWORDS) <= 100 and len(NOTES) <= 4000, (len(DESCRIPTION), len(KEYWORDS), len(NOTES))
+          
+          # content rights
+          if not app["attributes"].get("contentRightsDeclaration"):
+              write("PATCH", f"/v1/apps/{APP}", {"data": {"type": "apps", "id": APP, "attributes": {"contentRightsDeclaration": "DOES_NOT_USE_THIRD_PARTY_CONTENT"}}}, "contentRightsDeclaration = DOES_NOT_USE_THIRD_PARTY_CONTENT")
+          else:
+              print("  contentRightsDeclaration already", app["attributes"].get("contentRightsDeclaration"))
+          
+          # age rating: set every questionnaire field to NONE / false when unset
+          if AGE_ID:
+              a = age["attributes"]
+              want = {}
+              for k, v in a.items():
+                  if v is None:
+                      want[k] = "NONE" if k in ("alcoholTobaccoOrDrugUseOrReferences", "contests", "gamblingSimulated", "gunsOrOtherWeapons", "horrorOrFearThemes", "matureOrSuggestiveThemes", "medicalOrTreatmentInformation", "profanityOrCrudeHumor", "sexualContentGraphicAndNudity", "sexualContentOrNudity", "violenceCartoonOrFantasy", "violenceRealistic", "violenceRealisticProlongedGraphicOrSadistic", "ageRatingOverride", "koreaAgeRatingOverride") else False
+              if want:
+                  write("PATCH", f"/v1/ageRatingDeclarations/{AGE_ID}", {"data": {"type": "ageRatingDeclarations", "id": AGE_ID, "attributes": want}}, "ageRatingDeclaration unset fields -> NONE/false: " + ", ".join(want))
+              else:
+                  print("  ageRatingDeclaration already fully set")
+          
+          # version fields
+          va = ver["attributes"]
+          vwant = {}
+          if va.get("copyright") != COPYRIGHT: vwant["copyright"] = COPYRIGHT
+          if vwant:
+              write("PATCH", f"/v1/appStoreVersions/{VID}", {"data": {"type": "appStoreVersions", "id": VID, "attributes": vwant}}, "version " + json.dumps(vwant, ensure_ascii=False))
+          else:
+              print("  copyright already", va.get("copyright"))
+          
+          # attach build 39
+          if B39 and (b or {}).get("id") != B39:
+              write("PATCH", f"/v1/appStoreVersions/{VID}/relationships/build", {"data": {"type": "builds", "id": B39}}, "attach Build 39 to version 1.0")
+          elif not B39:
+              print("::error::Build 39 not found")
+          else:
+              print("  Build 39 already attached")
+          
+          # localization
+          la = loc["attributes"]
+          lwant = {}
+          desc = la.get("description") or ""
+          bad_desc = any(x.lower() in desc.lower() for x in ("Balance Recording Studio", "CEO", "David Troia", "Carriere", "Bluewake"))
+          need = ["1/1", "1/3", "weighting", "Freeze", "Smaart", "SPL", "Settings", "1/6", "1/12", "GEQ", "Waterfall", "Generator", "1.99"]
+          if not desc.strip() or bad_desc or any(n.lower() not in desc.lower() for n in need):
+              lwant["description"] = DESCRIPTION
+          if not (la.get("keywords") or "").strip():
+              lwant["keywords"] = KEYWORDS
+          if not (la.get("marketingUrl") or "").strip():
+              lwant["marketingUrl"] = MARKETING
+          if lwant:
+              write("PATCH", f"/v1/appStoreVersionLocalizations/{LOC}", {"data": {"type": "appStoreVersionLocalizations", "id": LOC, "attributes": lwant}}, "localization fields: " + ", ".join(lwant))
+          else:
+              print("  localization description/keywords/marketingUrl already fine")
+          
+          # review notes (never touch contact name/phone)
+          if RD_ID:
+              if (rd["attributes"].get("notes") or "").strip() != NOTES:
+                  write("PATCH", f"/v1/appStoreReviewDetails/{RD_ID}", {"data": {"type": "appStoreReviewDetails", "id": RD_ID, "attributes": {"notes": NOTES}}}, "review notes")
+              else:
+                  print("  review notes already set")
+          else:
+              ok, resp = write("POST", "/v1/appStoreReviewDetails", {"data": {"type": "appStoreReviewDetails", "attributes": {"notes": NOTES}, "relationships": {"appStoreVersion": {"data": {"type": "appStoreVersions", "id": VID}}}}}, "create review detail with notes only")
+              if not ok:
+                  print("  review detail could not be created without contact info; notes left for later")
+          
+          # screenshots: upload only if the required set is empty
+          SHOTS = {
+              "APP_IPHONE_67": "assets/screenshots/appstore/appstore-{n}-{name}-1290x2796.png",
+              "APP_IPAD_PRO_3GEN_129": "assets/screenshots/appstore/appstore-{n}-{name}-2064x2752.png",
+          }
+          NAMES = [(1, "rta"), (2, "spl"), (3, "waterfall"), (4, "generator"), (5, "calibration")]
+          iphone_have = sum(shot_counts.get(k, 0) for k in ("APP_IPHONE_67", "APP_IPHONE_65"))
+          ipad_have = sum(shot_counts.get(k, 0) for k in ("APP_IPAD_PRO_3GEN_129", "APP_IPAD_PRO_129"))
+          todo = []
+          if iphone_have == 0: todo.append("APP_IPHONE_67")
+          if ipad_have == 0: todo.append("APP_IPAD_PRO_3GEN_129")
+          print(f"  screenshots present: iPhone(6.9/6.5) {iphone_have}, iPad 13 {ipad_have}; sets to upload: {todo or 'none'}")
+          set_ids = {s["attributes"].get("screenshotDisplayType"): s["id"] for s in sets}
+          for dt in todo:
+              sid = set_ids.get(dt)
+              if not sid:
+                  ok, resp = write("POST", "/v1/appScreenshotSets", {"data": {"type": "appScreenshotSets", "attributes": {"screenshotDisplayType": dt}, "relationships": {"appStoreVersionLocalization": {"data": {"type": "appStoreVersionLocalizations", "id": LOC}}}}}, f"create screenshot set {dt}")
+                  if not ok: continue
+                  sid = resp["data"]["id"]
+              for n, name in NAMES:
+                  path = SHOTS[dt].format(n=n, name=name)
+                  data = open(path, "rb").read()
+                  ok, resp = write("POST", "/v1/appScreenshots", {"data": {"type": "appScreenshots", "attributes": {"fileName": os.path.basename(path), "fileSize": len(data)}, "relationships": {"appScreenshotSet": {"data": {"type": "appScreenshotSets", "id": sid}}}}}, f"reserve {dt} {os.path.basename(path)}")
+                  if not ok: continue
+                  shid = resp["data"]["id"]
+                  for op in resp["data"]["attributes"].get("uploadOperations") or []:
+                      chunk = data[op["offset"]:op["offset"] + op["length"]]
+                      req = urllib.request.Request(op["url"], data=chunk, method=op["method"], headers={h["name"]: h["value"] for h in op.get("requestHeaders") or []})
+                      with urllib.request.urlopen(req, timeout=120) as f:
+                          pass
+                  write("PATCH", f"/v1/appScreenshots/{shid}", {"data": {"type": "appScreenshots", "id": shid, "attributes": {"uploaded": True, "sourceFileChecksum": hashlib.md5(data).hexdigest()}}}, f"commit {dt} {os.path.basename(path)}")
+          
+          print("\n===== changes =====")
+          for w, ok in CHANGES: print(("OK   " if ok else "FAIL ") + w)
+          
+          PY
+
+      - name: Remove the key
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/keys"

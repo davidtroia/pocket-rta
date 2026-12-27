@@ -101,7 +101,10 @@ jobs:
               ok = code in (200, 201, 204)
               print(f"  {'WROTE' if ok else '::error::FAILED'} {what}" + ("" if ok else f" (API {code}) {errs(resp)}"))
               if not ok:
-                  print("  ERROR BODY", json.dumps(resp)[:2500])
+                  assoc = (((resp.get("errors") or [{}])[0].get("meta") or {}).get("associatedErrors") or {})
+                  for path, items in assoc.items():
+                      for e in items:
+                          print("  ASSOCIATED", path, e.get("detail"))
               CHANGES.append((what, ok))
               return ok, resp
           

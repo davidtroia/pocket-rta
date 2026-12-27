@@ -253,6 +253,13 @@ jobs:
           
 
           # extra read-only probes: app price, availability, privacy, IAP review linkage
+
+          code, body = call("GET", f"/v1/apps/{APP}/appPriceSchedule")
+          print("PRICE SCHEDULE RAW", code, json.dumps(body)[:900])
+          code, body = call("GET", f"/v2/inAppPurchases/{IID}/versions")
+          print("IAP VERSIONS", code, json.dumps(body)[:1500])
+          code, body = call("GET", f"/v1/apps/{APP}?include=appInfos")
+          print("APP INCLUDE", code, "keys", list((body.get("data") or {}).get("relationships") or {}))
           print("\n===== extra probes =====")
           for path in (
               f"/v1/apps/{APP}/appPriceSchedule?include=manualPrices,automaticPrices,baseTerritory",

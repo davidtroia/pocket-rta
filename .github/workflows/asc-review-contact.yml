@@ -1,0 +1,157 @@
+name: ASC review contact
+
+# Sets Pocket RTA's primary category to Music and fills the App Review contact on version 1.0.
+# Touches nothing else: no screenshots, no build attachment, no review submission.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+    steps:
+      - name: Install the App Store Connect API key
+        run: |
+          mkdir -p "$RUNNER_TEMP/keys"
+          python3 - "$RUNNER_TEMP/keys/AuthKey_${ASC_KEY_ID}.p8" <<'PY'
+          import base64, os, re, sys, textwrap
+          raw = os.environ["ASC_KEY_P8"].strip().strip('"').replace("\\n", "\n")
+          if "BEGIN" not in raw:
+              try:
+                  dec = base64.b64decode(re.sub(r"\s", "", raw), validate=True).decode()
+                  if "BEGIN" in dec:
+                      raw = dec
+              except Exception:
+                  pass
+          body = re.sub(r"-----(BEGIN|END)[A-Z ]*-----", "", raw)
+          body = re.sub(r"[^A-Za-z0-9+/=]", "", body)
+          if not body:
+              sys.exit("::error::ASC_KEY_P8 is empty after cleanup")
+          pem = "-----BEGIN PRIVATE KEY-----\n" + "\n".join(textwrap.wrap(body, 64)) + "\n-----END PRIVATE KEY-----\n"
+          open(sys.argv[1], "w").write(pem)
+          PY
+          openssl pkey -in "$RUNNER_TEMP/keys/AuthKey_${ASC_KEY_ID}.p8" -noout || { echo "::error::ASC_KEY_P8 is not a valid private key"; exit 1; }
+          echo "KEY_PATH=$RUNNER_TEMP/keys/AuthKey_${ASC_KEY_ID}.p8" >> "$GITHUB_ENV"
+
+      - name: Set category and review contact (never submits)
+        run: |
+          python3 - <<'PY'
+          import base64, json, os, subprocess, sys, time, urllib.request, urllib.error
+          API = "https://api.appstoreconnect.apple.com"
+          BUNDLE = "com.balancedigitalllc.pocketrta"
+          b64 = lambda b: base64.urlsafe_b64encode(b).rstrip(b"=")
+          hdr = b64(json.dumps({"alg": "ES256", "kid": os.environ["ASC_KEY_ID"], "typ": "JWT"}).encode())
+          now = int(time.time())
+          pay = b64(json.dumps({"iss": os.environ["ASC_ISSUER_ID"], "iat": now, "exp": now + 600, "aud": "appstoreconnect-v1"}).encode())
+          der = subprocess.run(["openssl", "dgst", "-sha256", "-sign", os.environ["KEY_PATH"]], input=hdr + b"." + pay, capture_output=True, check=True).stdout
+          i = 2 + (1 if der[1] & 0x80 else 0)
+          def ri(d, i):
+              n = d[i + 1]; v = d[i + 2:i + 2 + n]; return v.lstrip(b"\0").rjust(32, b"\0"), i + 2 + n
+          r, i = ri(der, i); s, i = ri(der, i)
+          TOK = (hdr + b"." + pay + b"." + b64(r + s)).decode()
+
+          def call(method, path, body=None):
+              url = path if path.startswith("http") else API + path
+              req = urllib.request.Request(url, method=method, data=json.dumps(body).encode() if body is not None else None,
+                  headers={"Authorization": "Bearer " + TOK, "Content-Type": "application/json"})
+              try:
+                  with urllib.request.urlopen(req, timeout=60) as f:
+                      raw = f.read(); return f.status, (json.loads(raw) if raw else {})
+              except urllib.error.HTTPError as e:
+                  try: return e.code, json.load(e)
+                  except Exception: return e.code, {}
+
+          def errs(body):
+              return "; ".join(f"{e.get('status')} {e.get('code')}: {e.get('detail') or e.get('title')}" for e in (body.get("errors") or []))[:600]
+
+          def redact(attrs):
+              out = {}
+              for k, v in (attrs or {}).items():
+                  if any(t in k.lower() for t in ("phone", "firstname", "lastname", "demoname", "demopassword")):
+                      out[k] = "set" if v else "not set"
+                  else:
+                      out[k] = v
+              return out
+
+          code, body = call("GET", f"/v1/apps?filter[bundleId]={BUNDLE}")
+          APP = body["data"][0]["id"]
+          code, body = call("GET", f"/v1/apps/{APP}/appInfos")
+          infos = body.get("data", [])
+          info = next((x for x in infos if (x["attributes"].get("state") or x["attributes"].get("appStoreState")) == "PREPARE_FOR_SUBMISSION"), infos[0])
+          INFO = info["id"]
+          code, body = call("GET", f"/v1/apps/{APP}/appStoreVersions?filter[platform]=IOS&limit=10")
+          ver = next(v for v in body["data"] if v["attributes"].get("versionString") == "1.0")
+          VID = ver["id"]
+
+          def category():
+              c, b = call("GET", f"/v1/appInfos/{INFO}/primaryCategory")
+              return (b.get("data") or {}).get("id") if c == 200 else f"API {c}"
+          def review():
+              c, b = call("GET", f"/v1/appStoreVersions/{VID}/appStoreReviewDetail")
+              return (b.get("data") if c == 200 else None), c
+          def shots():
+              c, b = call("GET", f"/v1/appStoreVersions/{VID}/appStoreVersionLocalizations")
+              loc = next((l for l in b.get("data", []) if l["attributes"].get("locale") == "en-US"), b["data"][0])
+              c, b = call("GET", f"/v1/appStoreVersionLocalizations/{loc['id']}/appScreenshotSets")
+              out = {}
+              for st in b.get("data", []):
+                  c2, sb = call("GET", f"/v1/appScreenshotSets/{st['id']}/appScreenshots")
+                  out[st["attributes"].get("screenshotDisplayType")] = [x["attributes"].get("fileName") for x in sb.get("data", [])]
+              return out
+          def attached():
+              c, b = call("GET", f"/v1/appStoreVersions/{VID}/build")
+              bid = (b.get("data") or {}).get("id")
+              if not bid: return "none"
+              c, b = call("GET", f"/v1/builds/{bid}")
+              return (b.get("data") or {}).get("attributes", {}).get("version")
+
+          rd, rdc = review()
+          print("BEFORE category:", category())
+          print("BEFORE review detail:", json.dumps(redact(rd["attributes"]), ensure_ascii=False) if rd else f"none (API {rdc})")
+          print("BEFORE screenshots:", json.dumps(shots()))
+          print("BEFORE attached build:", attached(), "| version state:", ver["attributes"].get("appStoreState") or ver["attributes"].get("appVersionState"))
+
+          c, b = call("PATCH", f"/v1/appInfos/{INFO}", {"data": {"type": "appInfos", "id": INFO, "relationships": {"primaryCategory": {"data": {"type": "appCategories", "id": "MUSIC"}}}}})
+          print("SET primaryCategory MUSIC:", c, "" if c in (200, 204) else errs(b))
+
+          CONTACT = {"contactFirstName": "David", "contactLastName": "Troia", "contactPhone": "+19857787623",
+                     "contactEmail": "support@balancedigitalllc.com", "demoAccountRequired": False}
+          if rd:
+              c, b = call("PATCH", f"/v1/appStoreReviewDetails/{rd['id']}", {"data": {"type": "appStoreReviewDetails", "id": rd["id"], "attributes": CONTACT}})
+              print("SET review contact (patch):", c, "" if c == 200 else errs(b))
+          else:
+              c, b = call("POST", "/v1/appStoreReviewDetails", {"data": {"type": "appStoreReviewDetails", "attributes": CONTACT, "relationships": {"appStoreVersion": {"data": {"type": "appStoreVersions", "id": VID}}}}})
+              print("SET review contact (create):", c, "" if c == 201 else errs(b))
+
+          rd, rdc = review()
+          print("AFTER category:", category())
+          if rd:
+              a = rd["attributes"]
+              match = {k: (a.get(k) == v) for k, v in CONTACT.items()}
+              print("AFTER review detail:", json.dumps(redact(a), ensure_ascii=False))
+              print("AFTER contact matches requested:", json.dumps(match))
+          else:
+              print("AFTER review detail: none", rdc)
+          print("AFTER screenshots:", json.dumps(shots()))
+          print("AFTER attached build:", attached())
+
+          for path in (f"/v1/apps/{APP}/dataUsages", f"/v1/apps/{APP}/appDataUsages", f"/v1/apps/{APP}/dataUsagePublishState"):
+              c, b = call("GET", path)
+              print(f"PRIVACY PROBE {c} {path} :: {json.dumps(b)[:300]}")
+
+          c, b = call("GET", f"/v1/reviewSubmissions?filter[app]={APP}&limit=20")
+          for rs in b.get("data", []) if c == 200 else []:
+              print("REVIEW SUBMISSION", rs["id"], json.dumps(rs["attributes"]))
+          PY
+
+      - name: Remove the key
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/keys"

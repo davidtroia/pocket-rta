@@ -51,7 +51,7 @@ jobs:
 
       - name: Inspect or stage the listing
         env:
-          MODE: ${{ inputs.mode || 'inspect' }}
+          MODE: ${{ inputs.mode || (contains(github.event.head_commit.message, '[stage]') && 'stage' || 'inspect') }}
         run: |
           python3 - <<'PY'          
           import base64, hashlib, json, os, subprocess, sys, time, urllib.request, urllib.error
@@ -300,15 +300,20 @@ jobs:
           # age rating: set every questionnaire field to NONE / false when unset
           if AGE_ID:
               a = age["attributes"]
+              enums = {"alcoholTobaccoOrDrugUseOrReferences", "contests", "gamblingSimulated", "gunsOrOtherWeapons", "horrorOrFearThemes", "matureOrSuggestiveThemes", "medicalOrTreatmentInformation", "profanityOrCrudeHumor", "sexualContentGraphicAndNudity", "sexualContentOrNudity", "violenceCartoonOrFantasy", "violenceRealistic", "violenceRealisticProlongedGraphicOrSadistic"}
+              bools = {"advertising", "gambling", "healthOrWellnessTopics", "lootBox", "messagingAndChat", "parentalControls", "ageAssurance", "unrestrictedWebAccess", "userGeneratedContent"}
               want = {}
               for k, v in a.items():
-                  if v is None:
-                      want[k] = "NONE" if k in ("alcoholTobaccoOrDrugUseOrReferences", "contests", "gamblingSimulated", "gunsOrOtherWeapons", "horrorOrFearThemes", "matureOrSuggestiveThemes", "medicalOrTreatmentInformation", "profanityOrCrudeHumor", "sexualContentGraphicAndNudity", "sexualContentOrNudity", "violenceCartoonOrFantasy", "violenceRealistic", "violenceRealisticProlongedGraphicOrSadistic", "ageRatingOverride", "koreaAgeRatingOverride") else False
+                  if v is None and k in enums: want[k] = "NONE"
+                  elif v is None and k in bools: want[k] = False
               if want:
-                  write("PATCH", f"/v1/ageRatingDeclarations/{AGE_ID}", {"data": {"type": "ageRatingDeclarations", "id": AGE_ID, "attributes": want}}, "ageRatingDeclaration unset fields -> NONE/false: " + ", ".join(want))
+                  ok, _ = write("PATCH", f"/v1/ageRatingDeclarations/{AGE_ID}", {"data": {"type": "ageRatingDeclarations", "id": AGE_ID, "attributes": want}}, "ageRatingDeclaration unset fields -> NONE/false: " + ", ".join(want))
+                  if not ok:
+                      for k, v in want.items():
+                          write("PATCH", f"/v1/ageRatingDeclarations/{AGE_ID}", {"data": {"type": "ageRatingDeclarations", "id": AGE_ID, "attributes": {k: v}}}, f"age rating {k} = {v}")
               else:
                   print("  ageRatingDeclaration already fully set")
-          
+
           # version fields
           va = ver["attributes"]
           vwant = {}
@@ -317,7 +322,7 @@ jobs:
               write("PATCH", f"/v1/appStoreVersions/{VID}", {"data": {"type": "appStoreVersions", "id": VID, "attributes": vwant}}, "version " + json.dumps(vwant, ensure_ascii=False))
           else:
               print("  copyright already", va.get("copyright"))
-          
+
           # attach build 39
           if B39 and (b or {}).get("id") != B39:
               write("PATCH", f"/v1/appStoreVersions/{VID}/relationships/build", {"data": {"type": "builds", "id": B39}}, "attach Build 39 to version 1.0")
@@ -325,7 +330,7 @@ jobs:
               print("::error::Build 39 not found")
           else:
               print("  Build 39 already attached")
-          
+
           # localization
           la = loc["attributes"]
           lwant = {}
@@ -342,7 +347,7 @@ jobs:
               write("PATCH", f"/v1/appStoreVersionLocalizations/{LOC}", {"data": {"type": "appStoreVersionLocalizations", "id": LOC, "attributes": lwant}}, "localization fields: " + ", ".join(lwant))
           else:
               print("  localization description/keywords/marketingUrl already fine")
-          
+
           # review notes (never touch contact name/phone)
           if RD_ID:
               if (rd["attributes"].get("notes") or "").strip() != NOTES:
@@ -353,7 +358,7 @@ jobs:
               ok, resp = write("POST", "/v1/appStoreReviewDetails", {"data": {"type": "appStoreReviewDetails", "attributes": {"notes": NOTES}, "relationships": {"appStoreVersion": {"data": {"type": "appStoreVersions", "id": VID}}}}}, "create review detail with notes only")
               if not ok:
                   print("  review detail could not be created without contact info; notes left for later")
-          
+
           # screenshots: upload only if the required set is empty
           SHOTS = {
               "APP_IPHONE_67": "assets/screenshots/appstore/appstore-{n}-{name}-1290x2796.png",

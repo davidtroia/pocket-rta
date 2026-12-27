@@ -457,6 +457,50 @@ jobs:
           if cur and cur["attributes"].get("demoAccountRequired"):
               write("PATCH", f"/v1/appStoreReviewDetails/{cur['id']}", {"data": {"type": "appStoreReviewDetails", "id": cur["id"], "attributes": {"demoAccountRequired": False}}}, "demoAccountRequired = false (no login)")
 
+
+          # Draft review submission only. Never set submitted=true.
+          code, body = call("GET", f"/v1/reviewSubmissions?filter[app]={APP}&limit=20")
+          subs = body.get("data", []) if code == 200 else []
+          draft = next((s for s in subs if (s.get("attributes") or {}).get("state") in ("READY_FOR_REVIEW", "UNRESOLVED_ISSUES")), None)
+          print("DRAFT CANDIDATES:", [(s["id"], (s.get("attributes") or {}).get("state"), (s.get("attributes") or {}).get("submitted")) for s in subs])
+          if not draft:
+              ok, resp = write("POST", "/v1/reviewSubmissions", {"data": {"type": "reviewSubmissions", "attributes": {"platform": "IOS"}, "relationships": {"app": {"data": {"type": "apps", "id": APP}}}}}, "create draft review submission (not submitted)")
+              if ok:
+                  draft = resp.get("data")
+          if draft:
+              sid = draft["id"]
+              code, body = call("GET", f"/v1/reviewSubmissions/{sid}/items?limit=50")
+              items = body.get("data", []) if code == 200 else []
+              print("DRAFT ITEMS BEFORE:", code, json.dumps([{"id": it["id"], "attrs": it.get("attributes")} for it in items])[:800])
+              have_version = False
+              have_iap = False
+              for it in items:
+                  rels = it.get("relationships") or {}
+                  for key in ("appStoreVersion", "inAppPurchaseVersion"):
+                      link = ((rels.get(key) or {}).get("links") or {}).get("related")
+                      if not link:
+                          continue
+                      c2, b2 = call("GET", link)
+                      rid = ((b2.get("data") or {}) or {}).get("id") if c2 == 200 else None
+                      print(f"  item {it['id']} {key}: {c2} {rid}")
+                      if key == "appStoreVersion" and rid == VID:
+                          have_version = True
+                      if key == "inAppPurchaseVersion" and rid:
+                          have_iap = True
+              if not have_version:
+                  write("POST", "/v1/reviewSubmissionItems", {"data": {"type": "reviewSubmissionItems", "relationships": {"reviewSubmission": {"data": {"type": "reviewSubmissions", "id": sid}}, "appStoreVersion": {"data": {"type": "appStoreVersions", "id": VID}}}}}, "add version 1.0 to draft submission (not submitted)")
+              else:
+                  print("  version 1.0 already in draft")
+              IAP_VERSION = "26064d28-06c8-4b45-9a20-6bee08a3368b"
+              if not have_iap:
+                  write("POST", "/v1/reviewSubmissionItems", {"data": {"type": "reviewSubmissionItems", "relationships": {"reviewSubmission": {"data": {"type": "reviewSubmissions", "id": sid}}, "inAppPurchaseVersion": {"data": {"type": "inAppPurchaseVersions", "id": IAP_VERSION}}}}}, "add Pro IAP to draft submission (not submitted)")
+              else:
+                  print("  Pro IAP already in draft")
+              code, body = call("GET", f"/v1/reviewSubmissions/{sid}")
+              print("DRAFT AFTER:", code, json.dumps((body.get("data") or {}).get("attributes")))
+          else:
+              print("  no draft submission available")
+
           print("\n===== changes =====")
           for w, ok in CHANGES: print(("OK   " if ok else "FAIL ") + w)
           

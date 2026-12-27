@@ -1,0 +1,183 @@
+name: ASC submit inspect
+
+# Read-only check of Pocket RTA's App Store Connect state before submitting. Writes nothing.
+
+on:
+  push:
+    branches: [asc/stage-listing]
+    paths: ['.github/workflows/asc-submit-inspect.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+    steps:
+      - name: Install the App Store Connect API key
+        run: |
+          mkdir -p "$RUNNER_TEMP/keys"
+          python3 - "$RUNNER_TEMP/keys/AuthKey_${ASC_KEY_ID}.p8" <<'PY'
+          import base64, os, re, sys, textwrap
+          raw = os.environ["ASC_KEY_P8"].strip().strip('"').replace("\\n", "\n")
+          if "BEGIN" not in raw:
+              try:
+                  dec = base64.b64decode(re.sub(r"\s", "", raw), validate=True).decode()
+                  if "BEGIN" in dec:
+                      raw = dec
+              except Exception:
+                  pass
+          body = re.sub(r"-----(BEGIN|END)[A-Z ]*-----", "", raw)
+          body = re.sub(r"[^A-Za-z0-9+/=]", "", body)
+          if not body:
+              sys.exit("::error::ASC_KEY_P8 is empty after cleanup")
+          pem = "-----BEGIN PRIVATE KEY-----\n" + "\n".join(textwrap.wrap(body, 64)) + "\n-----END PRIVATE KEY-----\n"
+          open(sys.argv[1], "w").write(pem)
+          PY
+          openssl pkey -in "$RUNNER_TEMP/keys/AuthKey_${ASC_KEY_ID}.p8" -noout || { echo "::error::ASC_KEY_P8 is not a valid private key"; exit 1; }
+          echo "KEY_PATH=$RUNNER_TEMP/keys/AuthKey_${ASC_KEY_ID}.p8" >> "$GITHUB_ENV"
+
+      - name: Inspect
+        run: |
+          python3 - <<'PY'
+          import base64, json, os, subprocess, sys, time, urllib.request, urllib.error
+          API = "https://api.appstoreconnect.apple.com"
+          APP = "6847621140"
+          SID = "609e387e-256b-4492-99f2-b9c7bd1dd896"
+          IAP = "com.balancedigitalllc.pocketrta.pro"
+          b64 = lambda b: base64.urlsafe_b64encode(b).rstrip(b"=")
+          hdr = b64(json.dumps({"alg": "ES256", "kid": os.environ["ASC_KEY_ID"], "typ": "JWT"}).encode())
+          now = int(time.time())
+          pay = b64(json.dumps({"iss": os.environ["ASC_ISSUER_ID"], "iat": now, "exp": now + 600, "aud": "appstoreconnect-v1"}).encode())
+          der = subprocess.run(["openssl", "dgst", "-sha256", "-sign", os.environ["KEY_PATH"]], input=hdr + b"." + pay, capture_output=True, check=True).stdout
+          i = 2 + (1 if der[1] & 0x80 else 0)
+          def ri(d, i):
+              n = d[i + 1]; v = d[i + 2:i + 2 + n]; return v.lstrip(b"\0").rjust(32, b"\0"), i + 2 + n
+          r, i = ri(der, i); s, i = ri(der, i)
+          TOK = (hdr + b"." + pay + b"." + b64(r + s)).decode()
+
+          def call(method, path, body=None):
+              url = path if path.startswith("http") else API + path
+              req = urllib.request.Request(url, method=method, data=json.dumps(body).encode() if body is not None else None,
+                  headers={"Authorization": "Bearer " + TOK, "Content-Type": "application/json"})
+              try:
+                  with urllib.request.urlopen(req, timeout=60) as f:
+                      raw = f.read(); return f.status, (json.loads(raw) if raw else {})
+              except urllib.error.HTTPError as e:
+                  try: return e.code, json.load(e)
+                  except Exception: return e.code, {}
+
+          def errs(body):
+              out = []
+              for e in (body.get("errors") or []):
+                  out.append(f"{e.get('status')} {e.get('code')}: {e.get('detail') or e.get('title')}")
+                  for path, items in (((e.get("meta") or {}).get("associatedErrors")) or {}).items():
+                      for x in items:
+                          out.append(f"ASSOCIATED {path}: {x.get('code')}: {x.get('detail') or x.get('title')}")
+              return " | ".join(out)[:1500]
+
+          def version():
+              c, b = call("GET", f"/v1/apps/{APP}/appStoreVersions?filter[platform]=IOS&limit=10")
+              return next(v for v in b["data"] if v["attributes"].get("versionString") == "1.0")
+
+          def attached(vid):
+              c, b = call("GET", f"/v1/appStoreVersions/{vid}/build")
+              bid = (b.get("data") or {}).get("id")
+              if not bid: return None, "none"
+              c, b = call("GET", f"/v1/builds/{bid}")
+              a = (b.get("data") or {}).get("attributes", {})
+              return bid, f"{a.get('version')} ({a.get('processingState')}, expired {a.get('expired')})"
+
+          def availability():
+              res = {}
+              for path in (f"/v1/apps/{APP}/appAvailabilityV2", f"/v2/appAvailabilities/{APP}"):
+                  c, b = call("GET", path)
+                  res[path] = (c, b)
+              c, b = res[f"/v2/appAvailabilities/{APP}"]
+              if c != 200:
+                  c, b = res[f"/v1/apps/{APP}/appAvailabilityV2"]
+              attrs = (b.get("data") or {}).get("attributes") if c == 200 else None
+              tc, tb = call("GET", f"/v2/appAvailabilities/{APP}/territoryAvailabilities?limit=200")
+              terrs = tb.get("data", []) if tc == 200 else []
+              avail = [t for t in terrs if (t.get("attributes") or {}).get("available")]
+              total = ((tb.get("meta") or {}).get("paging") or {}).get("total") if tc == 200 else None
+              nxt = ((tb.get("links") or {}).get("next"))
+              while nxt:
+                  nc, nb = call("GET", nxt)
+                  if nc != 200: break
+                  terrs += nb.get("data", [])
+                  avail += [t for t in nb.get("data", []) if (t.get("attributes") or {}).get("available")]
+                  nxt = (nb.get("links") or {}).get("next")
+              return {"reads": {k: v[0] for k, v in res.items()}, "status": c, "attrs": attrs, "err": errs(b) if c != 200 else "",
+                      "territory_read": tc, "territory_rows": len(terrs), "available_rows": len(avail), "total": total,
+                      "territory_err": errs(tb) if tc != 200 else ""}
+
+          def items(sid):
+              c, b = call("GET", f"/v1/reviewSubmissions/{sid}/items?limit=50")
+              out = []
+              for it in b.get("data", []) if c == 200 else []:
+                  row = {"id": it["id"], "state": (it.get("attributes") or {}).get("state")}
+                  for key in ("appStoreVersion", "inAppPurchaseVersion", "appStoreVersionExperiment", "appCustomProductPageVersion", "appEvent"):
+                      link = (((it.get("relationships") or {}).get(key) or {}).get("links") or {}).get("related")
+                      if not link: continue
+                      c2, b2 = call("GET", link)
+                      d = b2.get("data") if c2 == 200 else None
+                      if d:
+                          row[key] = d.get("id")
+                          row[key + "_attrs"] = {k: v for k, v in (d.get("attributes") or {}).items() if k in ("versionString", "state", "version", "appStoreState")}
+                  out.append(row)
+              return c, out
+
+          def redact(attrs):
+              return {k: (("set" if v else "not set") if any(t in k.lower() for t in ("phone", "firstname", "lastname")) else v) for k, v in (attrs or {}).items()}
+
+          print("===== INSPECT (read only) =====")
+          c, b = call("GET", f"/v1/apps/{APP}")
+          print("APP:", c, json.dumps({k: v for k, v in ((b.get("data") or {}).get("attributes") or {}).items()}))
+          ver = version()
+          VID = ver["id"]
+          print("VERSION 1.0:", VID, json.dumps(ver["attributes"]))
+          bid, bdesc = attached(VID)
+          print("ATTACHED BUILD:", bid, bdesc)
+          c, b = call("GET", f"/v1/builds?filter[app]={APP}&sort=-uploadedDate&limit=6")
+          for x in b.get("data", []):
+              a = x["attributes"]
+              print(f"  BUILD {x['id']}: {a.get('version')} {a.get('processingState')} expired {a.get('expired')} uploaded {a.get('uploadedDate')}")
+
+          c, b = call("GET", f"/v1/apps/{APP}/appInfos")
+          for inf in b.get("data", []):
+              print("APP INFO", inf["id"], json.dumps(inf["attributes"]))
+              c2, b2 = call("GET", f"/v1/appInfos/{inf['id']}/primaryCategory")
+              print("  primaryCategory:", ((b2.get("data") or {}) or {}).get("id") if c2 == 200 else f"API {c2}")
+
+          c, b = call("GET", f"/v1/appStoreVersions/{VID}/appStoreReviewDetail")
+          print("REVIEW DETAIL:", json.dumps(redact((b.get("data") or {}).get("attributes"))) if c == 200 and b.get("data") else f"none (API {c})")
+
+          c, b = call("GET", f"/v1/apps/{APP}/inAppPurchasesV2?filter[productId]={IAP}")
+          for x in b.get("data", []) if c == 200 else []:
+              print("IAP:", x["id"], json.dumps(x["attributes"]))
+              c2, b2 = call("GET", f"/v2/inAppPurchases/{x['id']}/versions")
+              for v in b2.get("data", []) if c2 == 200 else []:
+                  print("  IAP VERSION", v["id"], json.dumps(v.get("attributes")))
+
+          print("AVAILABILITY:", json.dumps(availability()))
+
+          c, b = call("GET", f"/v1/reviewSubmissions?filter[app]={APP}&limit=20")
+          for x in b.get("data", []) if c == 200 else []:
+              print("REVIEW SUBMISSION", x["id"], json.dumps(x["attributes"]))
+          c, b = call("GET", f"/v1/reviewSubmissions/{SID}")
+          print("SUBMISSION", SID, c, json.dumps((b.get("data") or {}).get("attributes")) if c == 200 else errs(b))
+          c, rows = items(SID)
+          print("SUBMISSION ITEMS:", c, json.dumps(rows))
+
+          PY
+
+      - name: Remove the key
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/keys"

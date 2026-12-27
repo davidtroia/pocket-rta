@@ -463,6 +463,26 @@ jobs:
               write("PATCH", f"/v1/appStoreReviewDetails/{cur['id']}", {"data": {"type": "appStoreReviewDetails", "id": cur["id"], "attributes": {"demoAccountRequired": False}}}, "demoAccountRequired = false (no login)")
 
 
+
+          # App download price: Pocket RTA is a free download with a $1.99 Pro IAP.
+          FREE_POINT = "eyJzIjoiNjg0NzYyMTE0MCIsInQiOiJVU0EiLCJwIjoiMTAwMDAifQ"
+          write("POST", "/v1/appPriceSchedules", {
+              "data": {
+                  "type": "appPriceSchedules",
+                  "relationships": {
+                      "app": {"data": {"type": "apps", "id": APP}},
+                      "baseTerritory": {"data": {"type": "territories", "id": "USA"}},
+                      "manualPrices": {"data": [{"type": "appPrices", "id": "${free-price}"}]},
+                  },
+              },
+              "included": [{
+                  "type": "appPrices",
+                  "id": "${free-price}",
+                  "attributes": {"startDate": None},
+                  "relationships": {"appPricePoint": {"data": {"type": "appPricePoints", "id": FREE_POINT}}},
+              }],
+          }, "set app download price to free (USA base)")
+
           # Draft review submission only. Never set submitted=true.
           code, body = call("GET", f"/v1/reviewSubmissions?filter[app]={APP}&limit=20")
           subs = body.get("data", []) if code == 200 else []

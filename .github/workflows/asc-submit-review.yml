@@ -119,11 +119,17 @@ jobs:
                       "territory_read": tc, "territory_rows": len(terrs), "available_rows": len(avail), "total": total,
                       "territory_err": errs(tb) if tc != 200 else ""}
 
+          def decode_id(x):
+              try:
+                  return base64.urlsafe_b64decode(x + "=" * (-len(x) % 4)).decode()
+              except Exception:
+                  return ""
+
           def items(sid):
               c, b = call("GET", f"/v1/reviewSubmissions/{sid}/items?limit=50")
               out = []
               for it in b.get("data", []) if c == 200 else []:
-                  row = {"id": it["id"], "state": (it.get("attributes") or {}).get("state")}
+                  row = {"id": it["id"], "decoded": decode_id(it["id"]), "state": (it.get("attributes") or {}).get("state")}
                   for key in ("appStoreVersion", "inAppPurchaseVersion", "appStoreVersionExperiment", "appCustomProductPageVersion", "appEvent"):
                       link = (((it.get("relationships") or {}).get(key) or {}).get("links") or {}).get("related")
                       if not link: continue
@@ -185,8 +191,8 @@ jobs:
                   stop.append("no review submission available")
               else:
                   c, rows = items(sid)
-                  have_v = any(r.get("appStoreVersion") == VID for r in rows) or any(VID in r["id"] for r in rows)
-                  have_i = any(r.get("inAppPurchaseVersion") == IAP_VERSION for r in rows) or any(IAP_VERSION in r["id"] for r in rows)
+                  have_v = any(r.get("appStoreVersion") == VID or VID in r.get("decoded", "") for r in rows)
+                  have_i = any(r.get("inAppPurchaseVersion") == IAP_VERSION or IAP_VERSION in r.get("decoded", "") for r in rows)
                   print("HAVE version 1.0:", have_v, "| HAVE Pro IAP:", have_i)
                   if not have_v:
                       c, b = call("POST", "/v1/reviewSubmissionItems", {"data": {"type": "reviewSubmissionItems", "relationships": {"reviewSubmission": {"data": {"type": "reviewSubmissions", "id": sid}}, "appStoreVersion": {"data": {"type": "appStoreVersions", "id": VID}}}}})
@@ -195,11 +201,12 @@ jobs:
                   if not have_i:
                       c, b = call("POST", "/v1/reviewSubmissionItems", {"data": {"type": "reviewSubmissionItems", "relationships": {"reviewSubmission": {"data": {"type": "reviewSubmissions", "id": sid}}, "inAppPurchaseVersion": {"data": {"type": "inAppPurchaseVersions", "id": IAP_VERSION}}}}})
                       print("ADD Pro IAP:", c, json.dumps((b.get("data") or {}).get("id")) if c == 201 else errs(b))
-                      if c != 201: stop.append("could not add Pro IAP")
+                      if c != 201 and "already added" not in errs(b):
+                          stop.append("could not add Pro IAP")
                   c, rows = items(sid)
                   print("ITEMS BEFORE SUBMIT:", c, json.dumps(rows))
-                  have_v = any(r.get("appStoreVersion") == VID for r in rows) or any(VID in r["id"] for r in rows)
-                  have_i = any(r.get("inAppPurchaseVersion") == IAP_VERSION for r in rows) or any(IAP_VERSION in r["id"] for r in rows)
+                  have_v = any(r.get("appStoreVersion") == VID or VID in r.get("decoded", "") for r in rows)
+                  have_i = any(r.get("inAppPurchaseVersion") == IAP_VERSION or IAP_VERSION in r.get("decoded", "") for r in rows)
                   if not (have_v and have_i):
                       stop.append(f"items incomplete before submit: version {have_v}, iap {have_i}")
                   if not stop:

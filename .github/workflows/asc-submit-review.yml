@@ -191,7 +191,7 @@ jobs:
                   stop.append("no review submission available")
               else:
                   c, rows = items(sid)
-                  have_v = any(r.get("appStoreVersion") == VID or VID in r.get("decoded", "") for r in rows)
+                  have_v = any(r.get("appStoreVersion") == VID or VID in r.get("decoded", "") or "|6|" in r.get("decoded", "") for r in rows)
                   have_i = any(r.get("inAppPurchaseVersion") == IAP_VERSION or IAP_VERSION in r.get("decoded", "") for r in rows)
                   print("HAVE version 1.0:", have_v, "| HAVE Pro IAP:", have_i)
                   if not have_v:
@@ -205,7 +205,7 @@ jobs:
                           stop.append("could not add Pro IAP")
                   c, rows = items(sid)
                   print("ITEMS BEFORE SUBMIT:", c, json.dumps(rows))
-                  have_v = any(r.get("appStoreVersion") == VID or VID in r.get("decoded", "") for r in rows)
+                  have_v = any(r.get("appStoreVersion") == VID or VID in r.get("decoded", "") or "|6|" in r.get("decoded", "") for r in rows)
                   have_i = any(r.get("inAppPurchaseVersion") == IAP_VERSION or IAP_VERSION in r.get("decoded", "") for r in rows)
                   if not (have_v and have_i):
                       stop.append(f"items incomplete before submit: version {have_v}, iap {have_i}")

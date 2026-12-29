@@ -190,7 +190,7 @@ body.framed .tabbar,body.status .tabbar{height:82px;padding-bottom:18px}
 .tabbar button.on svg{filter:drop-shadow(0 0 6px rgba(43,179,232,.5))}
 
 .toast{position:absolute;left:16px;right:16px;bottom:96px;padding:11px 14px;border-radius:12px;background:#17202C;border:1px solid var(--line2);font-size:13px;line-height:1.4;
-  box-shadow:0 10px 30px rgba(0,0,0,.5);opacity:0;transform:translateY(8px);transition:opacity .2s,transform .2s;pointer-events:none;z-index:5}
+  box-shadow:0 10px 30px rgba(0,0,0,.5);opacity:0;transform:translateY(8px);transition:opacity .2s,transform .2s;pointer-events:none;z-index:60}
 .toast.on{opacity:1;transform:none}
 .gen-spec{flex:1;min-height:96px;display:flex;flex-direction:column;padding:10px 12px 8px;gap:6px}
 .gen-spec .plot{border:0;border-radius:8px;min-height:60px}
@@ -421,7 +421,7 @@ body.framed .tabbar,body.status .tabbar{height:62px;padding:0 4px;margin-bottom:
 .sheet-pill{border:0;border-radius:6px;background:var(--sig-soft);color:var(--sig);font:700 10px/1 var(--ui);padding:5px 8px}
 .sheet-card h2{font-family:var(--ui);font-weight:600;letter-spacing:-.03em;font-size:22px}
 .sheet-card .btn{height:50px;border-radius:15px}
-.toast{border:0;border-radius:14px;background:rgba(44,44,48,.9);-webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px);bottom:90px}
+.toast{border:0;border-radius:14px;background:rgba(44,44,48,.9);-webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px);bottom:90px;z-index:60}
 
 /* Brand: brushed silver + metallic blue, matching the Balance Digital logo */
 .brand::before{background:radial-gradient(circle at 35% 30%,#BFEFFF 0%,#2AA9E0 45%,#0B5D86 100%);box-shadow:0 0 0 4px rgba(42,169,224,.16)}

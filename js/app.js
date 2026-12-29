@@ -1,4 +1,4 @@
-/* Pocket RTA 1.0 — Balance Digital LLC
+/* Pocket RTA 1.0.1 — Balance Digital LLC
    Real-time analyzer, SPL meter, spectrogram and signal generator on the Web Audio API. */
 'use strict';
 (() => {
@@ -139,12 +139,27 @@
     let ctx = ensureCtx(); if (!ctx) return null;
     if (ctx.state !== 'running') { try { await Promise.race([ctx.resume(), new Promise(r => setTimeout(r, 300))]); } catch (e) { /* checked below */ } }
     if (ctx.state === 'interrupted' || ctx.state === 'closed' || (NATIVE && ctx.state !== 'running')) {
-      if (A.genPlaying) genStop();
-      disableMic(true);
-      try { ctx.close(); } catch (e) { /* already closed */ }
-      A.ctx = null; A.buffers = {}; ctx = ensureCtx();
+      ctx = replaceCtx(ctx);
     }
     return ctx;
+  }
+  // Swap a dead or zombie engine for a new one. The generator is started again if it was playing.
+  function replaceCtx(ctx) {
+    const genWas = A.genPlaying;
+    if (A.genPlaying) genStop();
+    disableMic(true);
+    try { ctx.close(); } catch (e) { /* already closed */ }
+    A.ctx = null; A.buffers = {};
+    ctx = ensureCtx();
+    if (genWas && ctx) genStart();
+    return ctx;
+  }
+  // iOS can report "running" after a return while currentTime stays frozen, so the meters look stuck.
+  async function clockStuck(ctx) {
+    if (!ctx || ctx.state !== 'running') return false;
+    const t0 = ctx.currentTime;
+    await new Promise(r => setTimeout(r, 250));
+    return A.ctx === ctx && ctx.state === 'running' && ctx.currentTime === t0;
   }
   // Opening the mic right after the app comes back can fail once while iOS hands the mic back ("could not start
   // audio source"). Try once more before giving up. A plain "no" to the permission is not retried when the user tapped.
@@ -158,7 +173,13 @@
     }
   }
 
+  let micOpening = null;
   async function enableMic(quiet) {
+    if (micOpening) return micOpening;
+    micOpening = openMicSession(quiet).finally(() => { micOpening = null; });
+    return micOpening;
+  }
+  async function openMicSession(quiet) {
     const ctx = await liveCtx(); if (!ctx) return;
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { toast('Microphone access needs HTTPS or localhost. Using the simulated signal.'); return; }
     try {
@@ -202,16 +223,36 @@
   }
   // Leaving the app: iOS mutes or ends the mic and can leave audio "interrupted" (not "suspended"). On return, resume
   // audio and reopen the mic if it no longer delivers sound, so MIC never sits there showing nothing.
-  let micResume = false;
-  function onReturn() {
-    if (document.hidden) return;
-    if (A.ctx && A.ctx.state !== 'running' && A.ctx.state !== 'closed') A.ctx.resume().catch(() => {});
-    if (micResume) { micResume = false; enableMic(true); return; }
-    if (A.src === 'mic') setTimeout(() => {
-      if (document.hidden || A.src !== 'mic') return;
-      const tr = A.stream && A.stream.getAudioTracks()[0];
-      if (!tr || tr.readyState !== 'live' || tr.muted || (A.ctx && A.ctx.state !== 'running')) enableMic(true);
-    }, 700);
+  // visibilitychange alone is not enough: WKWebView can skip it, document.hidden can stay stale, and Control Center,
+  // a call, Siri or the mic prompt only resign the scene active state (Capacitor pause/resume fire on background).
+  let micResume = false, recovering = null;
+  function micNeedsReopen() {
+    const tr = A.stream && A.stream.getAudioTracks()[0];
+    return A.src === 'mic' && (!tr || tr.readyState !== 'live' || tr.muted || !A.ctx || A.ctx.state !== 'running');
+  }
+  function onReturn(force) { recoverFromBackground(force === true); }
+  async function recoverFromBackground(force) {
+    if (!force && document.hidden) return;
+    kickFrames();
+    if (recovering) return recovering;
+    recovering = (async () => {
+      const genWas = A.genPlaying;
+      const micWas = A.src === 'mic' || micResume;
+      if (A.ctx && A.ctx.state !== 'closed') {
+        if (A.ctx.state !== 'running') {
+          try { await Promise.race([A.ctx.resume().catch(() => {}), new Promise(r => setTimeout(r, 300))]); } catch (e) { /* checked below */ }
+        }
+        if (A.ctx && (A.ctx.state !== 'running' || await clockStuck(A.ctx))) replaceCtx(A.ctx);
+      } else if (micWas || genWas) ensureCtx();
+      if (micWas) {
+        micResume = false;
+        if (micNeedsReopen() || A.src !== 'mic') await enableMic(true);
+        else setTimeout(() => { if ((force || !document.hidden) && micNeedsReopen()) enableMic(true); }, 700);
+      }
+      if (genWas && !A.genPlaying) genStart();
+      kickFrames();
+    })().finally(() => { recovering = null; });
+    return recovering;
   }
   function makeAnalysers(ctx) {
     A.anMain = ctx.createAnalyser(); A.anMain.fftSize = 8192; A.anMain.smoothingTimeConstant = 0; A.anMain.minDecibels = -160; A.anMain.maxDecibels = 0;
@@ -468,7 +509,7 @@
   function process(dt) {
     const cal = dbToP(S.calOffset);
     let pZ, pA, pC;
-    if (A.src === 'mic' && A.anMain) {
+    if (A.src === 'mic' && A.anMain && A.ctx && A.ctx.state === 'running') {
       let bad = analyserToFine(A.anMain, A.mapMain, RAW, 1);
       A.anSpl.getFloatFrequencyData(A.splBuf);
       let z = 0, a = 0, c = 0; const b = A.splBuf, wz = A.splW.Z, wa = A.splW.A, wc = A.splW.C;
@@ -478,6 +519,10 @@
       A.anSpl.getFloatTimeDomainData(A.td); let pk = 0; for (let i = 0; i < A.td.length; i++) { const v = Math.abs(A.td[i]); if (v > pk) pk = v; }
       L.inPeak = Math.max(20 * Math.log10(pk + 1e-9), L.inPeak - 30 * dt);
       watchSilence(pk, dt);
+    } else if (A.src === 'mic') {
+      // Interrupted or not yet resumed: do not call into the audio engine (that can stall the main thread on iOS).
+      RAW.fill(0); pZ = 0; pA = 0; pC = 0;
+      L.inPeak = Math.max(-100, L.inPeak - 30 * dt);
     } else {
       simStep(dt, RAW);
       pZ = 0; pA = 0; pC = 0;
@@ -832,9 +877,6 @@
   function proUnlocked() { const after = proAfter; setPro(true); closePro(); toast('Pro unlocked. Thank you!'); if (after) after(); }
   // The purchase sheet covers the toast, so a failed buy or restore also writes the result on the sheet.
   function proSay(msg) { if (!$('#proSheet').hidden) proNote(msg); toast(msg); }
-  // Diagnostic builds: the friendly message stays, and Apple's raw StoreKit result follows it on the purchase screen.
-  function withDiag(msg, diag) { return diag ? msg + '\n[diag: ' + diag + ']' : msg; }
-  function errDiag(e) { return (e && (e.message || e.errorMessage)) || (typeof e === 'string' ? e : ''); }
   // Buying: Apple can finish a purchase after the sheet closes (a slow confirmation, Ask to Buy, a password prompt), so after
   // every attempt the app keeps asking the store for a minute, and asks again each time it comes back to the foreground.
   // Every outcome gets a message: nothing happens silently.
@@ -863,14 +905,13 @@
       const r = await NATIVE.buyPro();
       const status = r === true ? 'purchased' : r && typeof r === 'object' ? (r.pro ? 'purchased' : r.status || 'cancelled') : 'cancelled';
       if (status === 'purchased') { proUnlocked(); return; }
-      const diag = r && typeof r === 'object' ? r.diag : '';
-      if (status === 'pending') proSay(withDiag('Waiting for Apple to approve the purchase. Pro unlocks by itself as soon as it goes through.', diag));
-      else if (status === 'unavailable') proSay(withDiag('Pro can\'t be bought from the App Store right now. Please try again later.', diag));
-      else if (status === 'unverified') proSay(withDiag('Apple could not confirm the purchase yet. Give it a minute, or tap Restore purchase.', diag));
-      else proSay(withDiag('Pro did not unlock. You were not charged. If you already bought Pro, tap Restore purchase.', diag));
+      if (status === 'pending') proSay('Waiting for Apple to approve the purchase. Pro unlocks by itself as soon as it goes through.');
+      else if (status === 'unavailable') proSay('Pro can\'t be bought from the App Store right now. Please try again later.');
+      else if (status === 'unverified') proSay('Apple could not confirm the purchase yet. Give it a minute, or tap Restore purchase.');
+      else proSay('Pro did not unlock. You were not charged. If you already bought Pro, tap Restore purchase.');
       watchPro();
     } catch (e) {
-      proSay(withDiag('The purchase did not go through. Try again, or tap Restore purchase if you were charged.', errDiag(e)));
+      proSay('The purchase did not go through. Try again, or tap Restore purchase if you were charged.');
       watchPro();
     } finally { buyBusy(false); }
   }
@@ -880,8 +921,8 @@
     try {
       const r = await NATIVE.restorePro();
       const owned = r === true || !!(r && typeof r === 'object' && r.pro);
-      if (owned) proUnlocked(); else proSay(withDiag('No previous purchase was found for this Apple ID.', r && typeof r === 'object' ? r.diag : ''));
-    } catch (e) { proSay(withDiag('Could not reach the App Store. Try again.', errDiag(e))); }
+      if (owned) proUnlocked(); else proSay('No previous purchase was found for this Apple ID.');
+    } catch (e) { proSay('Could not reach the App Store. Try again.'); }
   }
 
   let toastT = 0;
@@ -1091,16 +1132,37 @@
   function fmtDur(s, hours) { s = Math.floor(s); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = s % 60; const p = n => String(n).padStart(2, '0'); return hours || h ? `${p(h)}:${p(m)}:${p(x)}` : `${p(m)}:${p(x)}`; }
 
   // ---------------- main loop ----------------
-  let last = performance.now();
-  function frame(now) {
+  let last = performance.now(), lastFrameWall = 0, loopId = 0, loopStarted = false;
+  const CLOCK = { t: 0, wall: 0 };
+  function watchClock() {
+    if (!loopStarted || document.hidden || !A.ctx || A.ctx.state !== 'running') { CLOCK.wall = 0; return; }
+    const t = A.ctx.currentTime, w = performance.now();
+    if (!CLOCK.wall || t !== CLOCK.t) { CLOCK.t = t; CLOCK.wall = w; return; }
+    if (w - CLOCK.wall > 1200) { CLOCK.wall = w; recoverFromBackground(true); }
+  }
+  function frame(now, id) {
+    if (id !== loopId) return;
+    lastFrameWall = performance.now();
     let dt = (now - last) / 1000; last = now;
     if (!(dt > 0)) dt = 1 / 60; if (dt > 0.2) dt = 0.2;
     try {
       process(dt);
       if (screen === 'rta') drawRTA(); else if (screen === 'spectro') drawSpec(); else if (screen === 'spl') drawSPLHist(); else if (screen === 'gen') drawGenSpec();
       updateText(now);
+      watchClock();
     } catch (err) { console.error(err); }
-    requestAnimationFrame(frame);
+    requestAnimationFrame(t => frame(t, id));
+  }
+  function startLoop() {
+    loopStarted = true;
+    const id = ++loopId;
+    last = performance.now(); lastFrameWall = last;
+    requestAnimationFrame(t => frame(t, id));
+  }
+  function kickFrames() {
+    if (!loopStarted) return;
+    if (performance.now() - lastFrameWall < 400) return;
+    startLoop();
   }
 
   // ---------------- wiring ----------------
@@ -1149,10 +1211,17 @@
       else if (e.key === 'r' || e.key === 'R') resetPeaks();
       else if (e.key === 'm' || e.key === 'M') $('#srcChip').click();
     });
-    document.addEventListener('visibilitychange', onReturn);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) onReturn(false); });
     document.addEventListener('visibilitychange', () => { if (!document.hidden) checkPro(); });
-    window.addEventListener('pageshow', onReturn);
-    if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) navigator.mediaDevices.addEventListener('devicechange', listDevices);
+    window.addEventListener('pageshow', () => onReturn(false));
+    window.addEventListener('focus', () => onReturn(false));
+    document.addEventListener('resume', () => onReturn(true));          // Capacitor: scene entered foreground
+    window.addEventListener('pocket-foreground', () => onReturn(true)); // native: scene became active, or an interruption ended
+    setInterval(() => { if (loopStarted && performance.now() - lastFrameWall > 1000) kickFrames(); }, 1000);
+    if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) navigator.mediaDevices.addEventListener('devicechange', () => {
+      listDevices();
+      if (!document.hidden && micNeedsReopen()) enableMic(true);
+    });
 
     // screenshot / demo parameters
     for (const k of Object.keys(DEFAULTS)) if (Q.has(k) && k !== 'calDate' && k !== 'deviceId' && k !== 'pro' && k !== 'scaleV') { const v = Q.get(k); S[k] = typeof DEFAULTS[k] === 'number' ? Number(v) : typeof DEFAULTS[k] === 'boolean' ? v === '1' : v; }
@@ -1171,8 +1240,8 @@
     if (Q.get('mic') === '1') enableMic();
     requestAnimationFrame(() => requestAnimationFrame(showStartTip));
     if (calResetFrom !== null) setTimeout(() => toast(`Calibration reset to default. The saved offset (${calResetFrom.toFixed(1)} dB) came from a reading that was not a calibrator. Recalibrate in Settings.`), 600);
-    requestAnimationFrame(t => { last = t; requestAnimationFrame(frame); });
+    startLoop();
   }
-  window.PocketRTA = { calCheck, smaartFile, S, A, R, L, G, BANDS, isPro, show, enableMic, genStart, genStop, resetAll };
+  window.PocketRTA = { calCheck, smaartFile, S, A, R, L, G, BANDS, isPro, show, enableMic, genStart, genStop, resetAll, recoverFromBackground };
   init();
 })();

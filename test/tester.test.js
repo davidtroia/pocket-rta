@@ -98,10 +98,10 @@ const STUB = owned => `window.PocketRTANative = { price: '$1.99', isPro: async (
   await p.evaluate(() => { window.oldStream = PocketRTA.A.stream; PocketRTA.A.stream.getAudioTracks()[0].stop(); });
   await setHidden(p, false); await p.waitForTimeout(2000); m = await mic(p);
   ok('back in the app: mic reopened (stopped silently)', m.src === 'mic' && m.live && await p.evaluate(() => PocketRTA.A.stream !== window.oldStream), JSON.stringify(m));
-  // A working mic is left alone.
+  // Returning to the app restarts capture the same way the MIC toggle does, even if the old track still looks live.
   await p.evaluate(() => { window.oldStream = PocketRTA.A.stream; });
   await setHidden(p, true); await setHidden(p, false); await p.waitForTimeout(1200);
-  ok('a mic that still works is not restarted', await p.evaluate(() => PocketRTA.A.stream === window.oldStream));
+  ok('back in the app: mic restarted like the MIC toggle', (await mic(p)).src === 'mic' && (await mic(p)).live && await p.evaluate(() => PocketRTA.A.stream !== window.oldStream));
   // The user's own choice of SIM is respected.
   await p.click('#srcChip'); await setHidden(p, true); await setHidden(p, false); await p.waitForTimeout(1200);
   ok('switched to SIM by the user: stays on SIM', (await mic(p)).src === 'sim');

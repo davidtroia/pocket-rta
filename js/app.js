@@ -1,4 +1,4 @@
-/* Pocket RTA 1.0.1 — Balance Digital LLC
+/* Pocket RTA 1.0.2 — Balance Digital LLC
    Real-time analyzer, SPL meter, spectrogram and signal generator on the Web Audio API. */
 'use strict';
 (() => {
@@ -246,8 +246,9 @@
       } else if (micWas || genWas) ensureCtx();
       if (micWas) {
         micResume = false;
-        if (micNeedsReopen() || A.src !== 'mic') await enableMic(true);
-        else setTimeout(() => { if ((force || !document.hidden) && micNeedsReopen()) enableMic(true); }, 700);
+        // Same restart as turning MIC off and on: iOS can leave the old capture graph stalled
+        // while the track still looks live and the context still says running.
+        await enableMic(true);
       }
       if (genWas && !A.genPlaying) genStart();
       kickFrames();

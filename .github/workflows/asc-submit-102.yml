@@ -1,0 +1,110 @@
+name: ASC submit 1.0.2
+# Creates App Store version 1.0.2 with build 42, sets What's New, and submits it to App Review.
+on:
+  push:
+    branches: [asc/submit-1.0.2]
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+    steps:
+      - name: Install the App Store Connect API key
+        run: |
+          mkdir -p "$RUNNER_TEMP/keys"
+          python3 - "$RUNNER_TEMP/keys/AuthKey_${ASC_KEY_ID}.p8" <<'PY'
+          import base64, os, re, sys, textwrap
+          raw = os.environ["ASC_KEY_P8"].strip().strip('"').replace("\\n", "\n")
+          if "BEGIN" not in raw:
+              try:
+                  dec = base64.b64decode(re.sub(r"\s", "", raw), validate=True).decode()
+                  if "BEGIN" in dec:
+                      raw = dec
+              except Exception:
+                  pass
+          body = re.sub(r"-----(BEGIN|END)[A-Z ]*-----", "", raw)
+          body = re.sub(r"[^A-Za-z0-9+/=]", "", body)
+          if not body:
+              sys.exit("::error::ASC_KEY_P8 is empty after cleanup")
+          pem = "-----BEGIN PRIVATE KEY-----\n" + "\n".join(textwrap.wrap(body, 64)) + "\n-----END PRIVATE KEY-----\n"
+          open(sys.argv[1], "w").write(pem)
+          PY
+          openssl pkey -in "$RUNNER_TEMP/keys/AuthKey_${ASC_KEY_ID}.p8" -noout || { echo "::error::ASC_KEY_P8 is not a valid private key"; exit 1; }
+          echo "KEY_PATH=$RUNNER_TEMP/keys/AuthKey_${ASC_KEY_ID}.p8" >> "$GITHUB_ENV"
+
+      - name: Submit
+        run: |
+          python3 - <<'PY'
+          import base64, json, os, subprocess, sys, time, urllib.request, urllib.error
+          API = "https://api.appstoreconnect.apple.com"
+          APP = "6847621140"
+
+          IAP = "com.balancedigitalllc.pocketrta.pro"
+          b64 = lambda b: base64.urlsafe_b64encode(b).rstrip(b"=")
+          hdr = b64(json.dumps({"alg": "ES256", "kid": os.environ["ASC_KEY_ID"], "typ": "JWT"}).encode())
+          now = int(time.time())
+          pay = b64(json.dumps({"iss": os.environ["ASC_ISSUER_ID"], "iat": now, "exp": now + 600, "aud": "appstoreconnect-v1"}).encode())
+          der = subprocess.run(["openssl", "dgst", "-sha256", "-sign", os.environ["KEY_PATH"]], input=hdr + b"." + pay, capture_output=True, check=True).stdout
+          i = 2 + (1 if der[1] & 0x80 else 0)
+          def ri(d, i):
+              n = d[i + 1]; v = d[i + 2:i + 2 + n]; return v.lstrip(b"\0").rjust(32, b"\0"), i + 2 + n
+          r, i = ri(der, i); s, i = ri(der, i)
+          TOK = (hdr + b"." + pay + b"." + b64(r + s)).decode()
+
+          def call(method, path, body=None):
+              url = path if path.startswith("http") else API + path
+              req = urllib.request.Request(url, method=method, data=json.dumps(body).encode() if body is not None else None,
+                  headers={"Authorization": "Bearer " + TOK, "Content-Type": "application/json"})
+              try:
+                  with urllib.request.urlopen(req, timeout=60) as f:
+                      raw = f.read(); return f.status, (json.loads(raw) if raw else {})
+              except urllib.error.HTTPError as e:
+                  try: return e.code, json.load(e)
+                  except Exception: return e.code, {}
+
+          def errs(body):
+              out = []
+              for e in (body.get("errors") or []):
+                  out.append(f"{e.get('status')} {e.get('code')}: {e.get('detail') or e.get('title')}")
+                  for path, items in (((e.get("meta") or {}).get("associatedErrors")) or {}).items():
+                      for x in items:
+                          out.append(f"ASSOCIATED {path}: {x.get('code')}: {x.get('detail') or x.get('title')}")
+              return " | ".join(out)[:1500]
+          BUILD = "301396cf-1385-456a-af8b-d80edfb9d2ea"
+          NOTES = "Fixed metering stalling after switching away from the app. The RTA and SPL meter now resume automatically when you come back."
+          c,b = call("GET", f"/v1/apps/{APP}/appStoreVersions?filter[platform]=IOS&filter[versionString]=1.0.2")
+          if c==200 and b.get("data"):
+              VID=b["data"][0]["id"]; print("EXISTING VERSION", VID)
+              c,b=call("PATCH", f"/v1/appStoreVersions/{VID}/relationships/build", {"data":{"type":"builds","id":BUILD}}); print("ATTACH",c,errs(b) if c>=300 else "")
+          else:
+              c,b = call("POST","/v1/appStoreVersions",{"data":{"type":"appStoreVersions","attributes":{"platform":"IOS","versionString":"1.0.2","releaseType":"AFTER_APPROVAL"},"relationships":{"app":{"data":{"type":"apps","id":APP}},"build":{"data":{"type":"builds","id":BUILD}}}}})
+              print("CREATE",c,errs(b) if c>=300 else "")
+              if c>=300: sys.exit(1)
+              VID=b["data"]["id"]
+          c,b = call("GET", f"/v1/appStoreVersions/{VID}/appStoreVersionLocalizations")
+          for l in b.get("data",[]):
+              c2,b2=call("PATCH", f"/v1/appStoreVersionLocalizations/{l['id']}", {"data":{"type":"appStoreVersionLocalizations","id":l["id"],"attributes":{"whatsNew":NOTES}}})
+              print("NOTES",l["attributes"]["locale"],c2,errs(b2) if c2>=300 else "")
+          c,b = call("GET", f"/v1/reviewSubmissions?filter[app]={APP}&filter[platform]=IOS&filter[state]=READY_FOR_REVIEW")
+          if c==200 and b.get("data"): RID=b["data"][0]["id"]; print("REUSE SUBMISSION",RID)
+          else:
+              c,b=call("POST","/v1/reviewSubmissions",{"data":{"type":"reviewSubmissions","attributes":{"platform":"IOS"},"relationships":{"app":{"data":{"type":"apps","id":APP}}}}})
+              print("NEW SUBMISSION",c,errs(b) if c>=300 else "")
+              if c>=300: sys.exit(1)
+              RID=b["data"]["id"]
+          c,b=call("POST","/v1/reviewSubmissionItems",{"data":{"type":"reviewSubmissionItems","relationships":{"reviewSubmission":{"data":{"type":"reviewSubmissions","id":RID}},"appStoreVersion":{"data":{"type":"appStoreVersions","id":VID}}}}})
+          print("ITEM",c,errs(b) if c>=300 else "")
+          c,b=call("PATCH", f"/v1/reviewSubmissions/{RID}", {"data":{"type":"reviewSubmissions","id":RID,"attributes":{"submitted":True}}})
+          print("SUBMIT",c,json.dumps((b.get("data") or {}).get("attributes")) if c==200 else errs(b))
+          if c!=200: sys.exit(1)
+          PY
+      - name: Remove the key
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/keys"
+
